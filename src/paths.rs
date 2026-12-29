@@ -1,3 +1,4 @@
+use crate::i18n::Language;
 use serde::{Deserialize, Serialize};
 use std::{
     env, fs,
@@ -13,6 +14,7 @@ pub struct Settings {
     pub port: u16,
     pub manual_exe: String,
     pub work_dir: String,
+    pub language: Language,
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -21,6 +23,7 @@ impl Default for Settings {
             port: 10808,
             manual_exe: String::new(),
             work_dir: String::new(),
+            language: Language::default(),
         }
     }
 }
@@ -40,10 +43,28 @@ impl Settings {
     }
     pub fn save(&self) -> io::Result<()> {
         let p = Self::path().ok_or_else(|| io::Error::other("缺少本地配置目录"))?;
-        fs::create_dir_all(p.parent().unwrap())?;
+        Self::write(&p, &serde_json::to_vec_pretty(self)?)
+    }
+    fn write(p: &Path, data: &[u8]) -> io::Result<()> {
+        if let Some(parent) = p.parent() {
+            fs::create_dir_all(parent)?;
+        }
         let part = p.with_extension("tmp");
-        fs::write(&part, serde_json::to_vec_pretty(self)?)?;
+        fs::write(&part, data)?;
         fs::rename(part, p)
+    }
+    /// Changing language must never commit an in-progress form or reset saved paths.
+    pub fn remember_language(p: &Path, lang: Language) -> io::Result<()> {
+        let mut json: serde_json::Value = match fs::read(p) {
+            Ok(data) => serde_json::from_slice(&data)?,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => serde_json::json!({}),
+            Err(e) => return Err(e),
+        };
+        let obj = json
+            .as_object_mut()
+            .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, "Invalid settings object"))?;
+        obj.insert("language".into(), serde_json::to_value(lang)?);
+        Self::write(p, &serde_json::to_vec_pretty(&json)?)
     }
 }
 pub fn clean(s: &str) -> String {

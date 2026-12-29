@@ -1,5 +1,8 @@
 //! Native Win32 controls over a double-buffered, DPI-scaled GDI surface.
-use crate::platform::wide;
+use crate::{
+    i18n::{choose, diagnostic, tr, Caption},
+    platform::wide,
+};
 use std::{
     cell::{Cell, RefCell},
     ptr::null_mut,
@@ -24,6 +27,7 @@ pub const SAVE: i32 = 109;
 pub const NORMAL: i32 = 110;
 pub const START: i32 = 111;
 pub const DETAIL: i32 = 112;
+pub const LANG: i32 = 113;
 pub const ACTUAL: i32 = 201;
 pub const EXE: i32 = 202;
 pub const CWD: i32 = 203;
@@ -40,7 +44,8 @@ const FIELDS: [(i32, i32, i32, i32, &str); 7] = [
     (USER, 347, 424, 187, "可留空"),
     (PASS, 546, 424, 212, "仅本次有效"),
 ];
-const BUTTONS: [(i32, i32, i32, i32, i32, &str); 12] = [
+const BUTTONS: [(i32, i32, i32, i32, i32, &str); 13] = [
+    (LANG, 402, 17, 104, 32, "English"),
     (TRAY, 667, 17, 110, 32, "收至托盘"),
     (DETAIL, 551, 174, 96, 30, "完整路径"),
     (AUTO, 655, 174, 102, 30, "自动识别"),
@@ -76,8 +81,9 @@ pub struct View {
     pub color: u32,
     pub metrics: [String; 5],
     pub exit: String,
-    pub message: String,
-    pub details: String,
+    pub message: Caption,
+    pub retry: bool,
+    pub details: Caption,
 }
 thread_local! {
     pub static VIEW:RefCell<View>=RefCell::new(View::default());
@@ -150,7 +156,7 @@ unsafe fn label(
     SetTextColor(dc, rgb(color));
     DrawTextW(
         dc,
-        wide(s).as_ptr(),
+        wide(tr(s)).as_ptr(),
         -1,
         &mut r,
         flags | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS,
@@ -268,7 +274,7 @@ unsafe fn scene(dc: HDC, v: &View) {
     );
     label(
         dc,
-        &v.computer,
+        &format!("{}   /   {}", tr("本机"), v.computer),
         rect(139, 172, 400, 34),
         13,
         false,
@@ -323,7 +329,7 @@ unsafe fn scene(dc: HDC, v: &View) {
     }
     label(
         dc,
-        &v.exit,
+        &diagnostic(&v.exit),
         rect(265, 475, 492, 34),
         13,
         false,
@@ -344,7 +350,15 @@ unsafe fn scene(dc: HDC, v: &View) {
     }
     label(
         dc,
-        &v.message,
+        &format!(
+            "{}{}",
+            v.message.read(),
+            if v.retry {
+                choose("，每 10 秒重新检测。", " · Retrying every 10 s.")
+            } else {
+                ""
+            }
+        ),
         rect(26, 529, 750, 22),
         14,
         true,
@@ -354,7 +368,7 @@ unsafe fn scene(dc: HDC, v: &View) {
     );
     label(
         dc,
-        &v.details,
+        &v.details.read(),
         rect(26, 550, 748, 20),
         12,
         false,
@@ -396,6 +410,11 @@ pub unsafe fn get(h: HWND, id: i32) -> String {
 }
 pub unsafe fn set(h: HWND, id: i32, txt: &str) {
     let ctl = GetDlgItem(h, id);
+    let txt = if id == START || id == ACTUAL {
+        tr(txt)
+    } else {
+        txt
+    };
     if text(ctl) != txt {
         SetWindowTextW(ctl, wide(txt).as_ptr());
         if matches!(id, EXE | CWD) && !txt.is_empty() {
@@ -412,7 +431,7 @@ pub unsafe fn button(info: &DRAWITEMSTRUCT) {
     let pressed = info.itemState & ODS_SELECTED != 0;
     let disabled = info.itemState & ODS_DISABLED != 0;
     let main = id == START;
-    let back = if matches!(id, TRAY | SAVE | NORMAL | START) {
+    let back = if matches!(id, TRAY | LANG | SAVE | NORMAL | START) {
         BG
     } else {
         WHITE
@@ -445,6 +464,25 @@ pub unsafe fn button(info: &DRAWITEMSTRUCT) {
         InflateRect(&mut inner, -px(4), -px(4));
         DrawFocusRect(dc, &inner);
     }
+}
+/// Change native captions and placeholders in place. Do not recreate the
+/// controls or replace paths, account names or in-progress password edits.
+pub unsafe fn refresh_language(h: HWND) {
+    for (id, _, _, _, _, key) in BUTTONS {
+        let caption = if id == LANG {
+            choose("English", "简体中文")
+        } else {
+            tr(key)
+        };
+        set(h, id, caption);
+        InvalidateRect(GetDlgItem(h, id), std::ptr::null(), 1);
+    }
+    for (id, _, _, _, cue) in FIELDS {
+        let ctl = GetDlgItem(h, id);
+        SendMessageW(ctl, EM_SETCUEBANNER, 1, wide(tr(cue)).as_ptr() as isize);
+        InvalidateRect(ctl, std::ptr::null(), 1);
+    }
+    InvalidateRect(h, std::ptr::null(), 0);
 }
 pub unsafe fn controls(h: HWND) -> HFONT {
     let editfont = font(14, false, false);

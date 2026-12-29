@@ -1,6 +1,6 @@
 [package]
 name = "codex-proxy"
-version = "1.0.0"
+version = "1.1.0"
 edition = "2021"
 publish = false
 description = "A per-user SOCKS5 launcher for the Windows desktop app and Codex CLI"

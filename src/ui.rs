@@ -1,3 +1,4 @@
+use crate::i18n::{self, choose, tr, Caption};
 use crate::{
     net::{Bridge, Proxy},
     paths::{self, Plan, Settings},
@@ -98,19 +99,20 @@ fn info(badge: &str, color: u32, txt: &str) {
     VIEW.with_borrow_mut(|v| {
         v.badge = badge.into();
         v.color = color;
+        v.retry = false;
         v.message = txt.into()
     })
 }
 unsafe fn msg(h: HWND, title: &str, body: &str, flags: u32) -> i32 {
-    MessageBoxW(h, wide(body).as_ptr(), wide(title).as_ptr(), flags)
+    MessageBoxW(h, wide(tr(body)).as_ptr(), wide(tr(title)).as_ptr(), flags)
 }
 unsafe fn enabled(h: HWND, id: i32, on: bool) {
     EnableWindow(GetDlgItem(h, id), on as i32);
 }
 unsafe fn pick_exe(h: HWND) -> Option<PathBuf> {
     let mut ofn: OPENFILENAMEW = zeroed();
-    let filter = wide("Codex 或 ChatGPT 可执行文件\0*.exe\0\0");
-    let title = wide("选择 ChatGPT.exe 或 Codex.exe");
+    let filter = wide(tr("Codex 或 ChatGPT 可执行文件\0*.exe\0\0"));
+    let title = wide(tr("选择 ChatGPT.exe 或 Codex.exe"));
     let mut buf = vec![0; 32768];
     ofn.lStructSize = size_of::<OPENFILENAMEW>() as u32;
     ofn.hwndOwner = h;
@@ -128,7 +130,7 @@ unsafe extern "system" fn browse_init(h: HWND, m: u32, _: isize, ptr: isize) -> 
     0
 }
 unsafe fn pick_folder(h: HWND, title: &str, seed: &Path) -> Option<PathBuf> {
-    let title = wide(title);
+    let title = wide(tr(title));
     let seed = wide(&seed.to_string_lossy());
     let mut bi: BROWSEINFOW = zeroed();
     let mut label = vec![0u16; 32768];
@@ -155,7 +157,7 @@ unsafe fn tray(h: HWND, op: u32) -> bool {
     n.uID = 1;
     n.uCallbackMessage = TRAY_MSG;
     n.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP;
-    let tip = wide("Codex Proxy  ·  单击打开，右键查看菜单");
+    let tip = wide(tr("Codex Proxy  ·  单击打开，右键查看菜单"));
     n.szTip[..tip.len()].copy_from_slice(&tip);
     Shell_NotifyIconW(op, &n) != 0
 }
@@ -175,9 +177,9 @@ unsafe fn tray_click(h: HWND, k: u32) {
         restore(h);
     } else if k == WM_RBUTTONUP {
         let popup = CreatePopupMenu();
-        AppendMenuW(popup, MF_STRING, 1, wide("打开主窗口").as_ptr());
+        AppendMenuW(popup, MF_STRING, 1, wide(tr("打开主窗口")).as_ptr());
         AppendMenuW(popup, MF_SEPARATOR, 0, null());
-        AppendMenuW(popup, MF_STRING, 2, wide("退出启动器").as_ptr());
+        AppendMenuW(popup, MF_STRING, 2, wide(tr("退出启动器")).as_ptr());
         let mut p: POINT = zeroed();
         GetCursorPos(&mut p);
         SetForegroundWindow(h);
@@ -202,6 +204,8 @@ impl App {
     unsafe fn new(h: HWND) -> Self {
         let (tx, rx) = mpsc::channel();
         let settings = Settings::load();
+        i18n::set_language(settings.language);
+        refresh_language(h);
         let running = platform::running();
         let auto_path = platform::auto(&running);
         let detected = platform::discovered(&running, auto_path.as_deref());
@@ -217,10 +221,7 @@ impl App {
         set(h, HOST, &settings.host);
         set(h, PORT, &settings.port.to_string());
         VIEW.with_borrow_mut(|v| {
-            v.computer = format!(
-                "本机   /   {}",
-                env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into())
-            );
+            v.computer = env::var("COMPUTERNAME").unwrap_or_else(|_| "Windows".into());
             v.metrics = [
                 "—".to_string(),
                 "0".into(),
@@ -343,6 +344,7 @@ impl App {
     }
     unsafe fn save(&mut self) -> Result<(), String> {
         let values = Settings {
+            language: i18n::language(),
             host: get(self.h, HOST)
                 .trim()
                 .trim_start_matches('[')
@@ -376,12 +378,42 @@ impl App {
     unsafe fn detail(&self) {
         let line = |p: Option<&Path>| {
             p.map(|x| x.display().to_string())
-                .unwrap_or_else(|| "未检测到".into())
+                .unwrap_or_else(|| tr("未检测到").into())
         };
-        let s=format!("当前桌面程序\r\n{}\r\n\r\n当前 Codex 核心 / CLI\r\n{}\r\n\r\n本机识别的程序\r\n{}\r\n\r\n本次启动目标\r\n{}\r\n\r\n启动工作目录\r\n{}\r\n\r\n本机设置文件\r\n{}",
-            line(self.running.desktop.as_deref()),line(self.running.backend.as_deref()),line(self.detected.as_deref()),
-            paths::resolve(&get(self.h,EXE)).map(|x|x.display().to_string()).unwrap_or_else(|_|"待选择".into()),
-            paths::work_dir(&get(self.h,CWD)).map(|p|p.display().to_string()).unwrap_or_else(|_|"目录无效".into()),line(Settings::path().as_deref()));
+        let s = [
+            (
+                choose("当前桌面程序", "Running desktop app"),
+                line(self.running.desktop.as_deref()),
+            ),
+            (
+                choose("当前 Codex 核心 / CLI", "Running Codex core / CLI"),
+                line(self.running.backend.as_deref()),
+            ),
+            (
+                choose("本机识别的程序", "Detected app"),
+                line(self.detected.as_deref()),
+            ),
+            (
+                choose("本次启动目标", "Selected launch target"),
+                paths::resolve(&get(self.h, EXE))
+                    .map(|x| x.display().to_string())
+                    .unwrap_or_else(|_| tr("待选择").into()),
+            ),
+            (
+                choose("启动工作目录", "Working folder"),
+                paths::work_dir(&get(self.h, CWD))
+                    .map(|p| p.display().to_string())
+                    .unwrap_or_else(|_| tr("目录无效").into()),
+            ),
+            (
+                choose("本机设置文件", "Local settings"),
+                line(Settings::path().as_deref()),
+            ),
+        ]
+        .into_iter()
+        .map(|(title, path)| format!("{title}\r\n{path}"))
+        .collect::<Vec<_>>()
+        .join("\r\n\r\n");
         msg(
             self.h,
             "本机程序与目录    ·    Ctrl+C 可复制全部信息",
@@ -512,6 +544,24 @@ impl App {
     }
     unsafe fn action(&mut self, id: i32) -> Result<(), String> {
         match id {
+            LANG => {
+                let language = i18n::toggle();
+                i18n::set_language(language);
+                refresh_language(self.h);
+                self.path_view();
+                self.controls();
+                tray(self.h, NIM_MODIFY);
+                let saved = Settings::path()
+                    .is_some_and(|p| Settings::remember_language(&p, language).is_ok());
+                if !saved {
+                    msg(
+                        self.h,
+                        TITLE,
+                        "语言已切换，但无法保存偏好。原有设置文件保持不变。",
+                        MB_ICONWARNING | MB_OK,
+                    );
+                }
+            }
             TRAY => hide(self.h),
             DETAIL => self.detail(),
             AUTO => {
@@ -647,6 +697,11 @@ impl App {
         }
         let elapsed = (now - s.sample).as_secs_f64().max(0.05);
         s.sample = now;
+        let en_suffix = if self.saved {
+            ""
+        } else {
+            "  ·  Settings not saved"
+        };
         let suffix = if self.saved {
             ""
         } else {
@@ -656,7 +711,10 @@ impl App {
             info("普通运行", DIM, "普通模式已启动，应用沿用原网络设置。");
             VIEW.with_borrow_mut(|v| {
                 v.metrics = ["—".into(), "—".into(), "—".into(), "—".into(), "—".into()];
-                v.details = format!("系统代理与第三方网络软件保持原设置。{suffix}")
+                v.details = Caption::pair(
+                    format!("系统代理与第三方网络软件保持原设置。{suffix}"),
+                    format!("System and third-party network settings are unchanged.{en_suffix}"),
+                )
             });
             return;
         };
@@ -675,20 +733,18 @@ impl App {
         s.down = down;
         VIEW.with_borrow_mut(|v|{
             v.metrics=[self.latency.clone(),active.to_string(),format!("{ur}/s"),format!("{dr}/s"),bytes(up+down)];
-            v.details=format!("本机转发 {}    ·    累计 {total} 条连接    ·    上传 {}    ·    下载 {}    ·    失败 {errors}{suffix}",b.addr,bytes(up),bytes(down));
+            v.details=Caption::pair(
+            format!("本机转发 {}    ·    累计 {total} 条连接    ·    上传 {}    ·    下载 {}    ·    失败 {errors}{suffix}",b.addr,bytes(up),bytes(down)),
+            format!("Relay {}   ·   Connections {total}   ·   Up {}   ·   Down {}   ·   Failed {errors}{en_suffix}",b.addr,bytes(up),bytes(down)));
         });
         if !self.ok {
-            info(
-                "自动重试",
-                BAD,
-                &format!("{}，每 10 秒重新检测。", self.last_probe),
-            )
+            info("自动重试", BAD, &self.last_probe);
+            VIEW.with_borrow_mut(|v| v.retry = true);
         } else if openai > 0 {
-            info(
-                "代理运行中",
-                GOOD,
-                &format!("已建立 {openai} 条通往 OpenAI 的连接。可收至托盘，启动器需保持运行。"),
-            )
+            info("代理运行中", GOOD, "");
+            VIEW.with_borrow_mut(|v| v.message=Caption::pair(
+                format!("已建立 {openai} 条通往 OpenAI 的连接。可收至托盘，启动器需保持运行。"),
+                format!("OpenAI connections opened: {openai}. Keep the launcher running in the tray.")));
         } else if s.spawned.elapsed().as_secs() > 20 {
             info(
                 "等待流量",
@@ -806,7 +862,7 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         WM_COMMAND => {
             let id = (w & 0xffff) as i32;
             let code = (w >> 16) as u32;
-            if code == BN_CLICKED && (TRAY..=DETAIL).contains(&id) {
+            if code == BN_CLICKED && (TRAY..=LANG).contains(&id) {
                 with_app(|app| {
                     if let Err(e) = app.action(id) {
                         info("请检查", BAD, &e);
@@ -945,7 +1001,7 @@ pub fn run() {
             }
             if event.message == WM_KEYDOWN && event.wParam == VK_RETURN as usize {
                 let id = GetDlgCtrlID(GetFocus());
-                if (TRAY..=DETAIL).contains(&id) {
+                if (TRAY..=LANG).contains(&id) {
                     SendMessageW(GetFocus(), BM_CLICK, 0, 0);
                     continue;
                 }
