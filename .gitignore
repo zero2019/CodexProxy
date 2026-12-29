@@ -1,0 +1,15 @@
+/target/
+/dist/
+/release/
+*.pdb
+*.exe
+*.zip
+*.log
+.env
+.env.*
+settings.json
+settings.tmp
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
