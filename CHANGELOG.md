@@ -2,6 +2,20 @@
 
 [English](README.md) · [简体中文](README.zh-CN.md)
 
+## v1.2.0 · 2027-01-01
+
+- Start the Microsoft Store version of Skydive using a separate HTTP-to-SOCKS5 relay while the main desktop session stays open.
+- Check the local client process and target hostname before showing a verified Skydive connection. Stop its relay independently.
+- Ask before a temporary user-level `HTTPS_PROXY` change. Preserve existing values and later edits. Include cleanup on launch, timeout and failure, a short-lived cleanup helper and recovery on the next launch.
+- Reuse 1.0 and 1.1 settings. The desktop and CLI launch buttons keep their existing behavior.
+
+- 新增 **Skydive 代理** 按钮。Windows 商店版 Skydive 使用独立的本机转发端口，可与桌面代理同时运行。
+- 根据客户端进程和目标域名判断连接来源，单独显示端口流量，支持独立停止。
+- 确认后才短暂设置用户级 `HTTPS_PROXY`。保留既有配置和用户后续修改。启动成功、超时或失败时尝试清理，另有临时清理进程和再次启动时的恢复检查。
+- 兼容 1.0 与 1.1 的设置，沿用现有桌面和 CLI 启动方式。
+
+[中文升级指南](UPGRADE.zh-CN.md) · [English upgrade guide](UPGRADE.md) · [Release notes · 发布说明](docs/releases/v1.2.0.md) · [Compare · 查看差异](https://github.com/zero2019/CodexProxy/compare/v1.1.0...v1.2.0)
+
 ## v1.1.0 · 2026-12-29
 
 - Switch between Simplified Chinese and English from the main window, including during a proxy session. The tray menu, prompts, status and diagnostics follow the selection.

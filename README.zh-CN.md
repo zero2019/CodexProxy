@@ -1,12 +1,12 @@
 # Codex Proxy
 
-**简体中文** · [English](README.md)　|　[下载 Windows x64 便携版](https://github.com/zero2019/CodexProxy/releases/download/v1.1.0/CodexProxy-v1.1.0-Windows-x64.zip) · [版本记录](CHANGELOG.md) · [编译说明](BUILD.md)
+**简体中文** · [English](README.md)　|　[下载 Windows x64 便携版](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [升级指南](UPGRADE.zh-CN.md) · [版本记录](CHANGELOG.md) · [编译说明](BUILD.md)
 
 Codex Proxy 是一个用 Rust 编写的 Windows 启动器。你可以让本次启动的 ChatGPT 或 Codex 使用指定的 SOCKS5 代理，也可以照常启动。原来的桌面快捷方式和 Windows 系统代理设置保持不变。
 
-**v1.1 新增中英文切换。** 点击窗口顶部的 **English** 即可切换到英文，再点 **简体中文** 切回来。切换时可以继续使用当前连接，流量计数和正在填写的内容都会保留。下次打开时，启动器会记住你的选择。
+**1.2 新增蓝色的 Skydive 代理按钮。** ChatGPT 可以保持运行，Skydive 使用独立端口，单独显示连接状态。此功能需要兼容的 Windows 商店版和有使用资格的账号。启动期间会请求短暂设置当前用户的 `HTTPS_PROXY`，其他新开的应用也可能继承它。请先阅读[升级与使用指南](UPGRADE.zh-CN.md)。
 
-![中文界面示意，顶部有 English 按钮，下方是程序位置、代理设置和两种启动方式](docs/zh-CN.png)
+![中文界面示意，顶部有 English 按钮，下方是程序位置、代理设置、独立 Skydive 代理和桌面启动按钮](docs/zh-CN.png)
 
 *根据窗口布局绘制的示意图，路径和数值仅作示例。*
 
@@ -14,21 +14,28 @@ Codex Proxy 是一个用 Rust 编写的 Windows 启动器。你可以让本次�
 
 准备一台 Windows 10 或 11 的 64 位电脑、已安装的 ChatGPT 桌面版或 Codex 桌面版 / CLI，以及一个可用的 SOCKS5 服务。便携版无需安装 Rust 或 Python。
 
-1. 从 [v1.1.0 发布页](https://github.com/zero2019/CodexProxy/releases/tag/v1.1.0) 下载 `CodexProxy-v1.1.0-Windows-x64.zip`，解压后运行 `CodexProxy.exe`。随附的程序未做数字签名，下载后可按下方说明核对文件。
+1. 从 [v1.2.0 发布页](https://github.com/zero2019/CodexProxy/releases/tag/v1.2.0) 下载 `CodexProxy-v1.2.0-Windows-x64.zip`，解压后运行 `CodexProxy.exe`。随附的程序未做数字签名，下载后可按下方说明核对文件。
 2. 在 **程序位置** 核对当前电脑的路径。可点 **自动识别**，或用 **选目录**、**选文件** 指定 `ChatGPT.exe` 或 `Codex.exe`。点 **完整路径** 可对照正在运行的程序、即将启动的程序和工作目录。工作目录留空时使用当前用户的主目录。
 3. 在 **代理设置** 分别填入主机名或 IP 和端口，省略 `socks5://`。新配置默认填入 `127.0.0.1` 和 `10808`，仅适用于代理服务也在本机这个端口的情况。需要认证时同时填写账号和密码。
 4. 点击 **测试代理**，验证通过后点 **代理启动**。桌面程序若已打开，请保存工作并从系统托盘完全退出。启动器可以等待旧实例退出后自动启动一次。
 5. 发送一条消息，观察底部的 OpenAI 连接提示和顶部的 **累计流量**。点 **收至托盘** 可保持转发。退出启动器会中断这次代理连接。
 
+### 单独启动 Skydive
+
+1. 在商店版 ChatGPT 完成 Skydive 首次设置后，从任务栏完全退出 Skydive。让 ChatGPT 保持打开。
+2. 核对 SOCKS5 设置，点蓝色 **Skydive 代理**，阅读临时环境变量提示并确认。若已有 `HTTPS_PROXY`，启动器会停止操作。
+3. 在 Skydive 发送一条文字请求，查看 **Skydive** 行的状态。**已确认 OpenAI 连接** 表示至少有一条符合进程与目标域名条件的转发连接。仅有上方累计流量不能说明 Skydive 代理成功。
+4. 点 **停止转发** 可单独断开该端口。详见[状态说明、清理和回退](UPGRADE.zh-CN.md)。
+
 ### 切回普通模式
 
-完全退出通过代理启动的应用，等启动器显示转发已停止，再点 **普通启动** 或用原来的图标打开应用。普通模式沿用电脑现有的网络设置，包括已有的系统代理或 VPN。
+完全退出通过代理启动的应用，等启动器显示转发已停止，再点 **普通启动** 或用原来的图标打开应用。普通模式沿用电脑现有的网络设置，包括已有的系统代理或 VPN。Skydive 的独立转发需另行停止。
 
-### 从 1.0 升级
+### 从 1.0 或 1.1 升级
 
 先退出旧应用和旧启动器，再运行新版。请保留本机的 `%LOCALAPPDATA%\CodexProxyRust\settings.json`。新版沿用已保存的代理地址、程序路径和工作目录。未保存过代理地址的用户需要核对默认值。
 
-语言偏好单独保存，切换时不会保存表单中其他尚未确认的修改。按 **保存设置** 或启动应用时，启动器会尝试保存代理地址和目录。账号和密码仅在启动器本次运行期间使用。系统文件对话框、标准按钮和系统错误信息仍可能使用 Windows 的显示语言。切换语言只影响启动器。
+点击窗口顶部的 **English** 切换到英文，再点 **简体中文** 切回。语言偏好单独保存，切换时不会保存表单中其他尚未确认的修改。按 **保存设置** 或启动桌面版、CLI 时，启动器会尝试保存代理地址和目录。账号和密码仅在启动器本次运行期间使用。系统文件对话框、标准按钮和系统错误信息仍可能使用 Windows 的显示语言。切换语言只影响启动器。
 
 ## 代理怎样工作
 
@@ -51,7 +58,7 @@ Codex Proxy 是一个用 Rust 编写的 Windows 启动器。你可以让本次�
 将压缩包与同一发布页的 `SHA256SUMS.txt` 放在同一目录。在该目录打开 PowerShell，对比两条命令显示的哈希值。
 
 ~~~powershell
-Get-FileHash .\CodexProxy-v1.1.0-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\CodexProxy-v1.2.0-Windows-x64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ~~~
 

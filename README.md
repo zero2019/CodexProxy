@@ -1,12 +1,12 @@
 # Codex Proxy
 
-[简体中文](README.zh-CN.md) · **English**　|　[Download for Windows x64](https://github.com/zero2019/CodexProxy/releases/download/v1.1.0/CodexProxy-v1.1.0-Windows-x64.zip) · [Changelog](CHANGELOG.md) · [Build](BUILD.md)
+[简体中文](README.zh-CN.md) · **English**　|　[Download for Windows x64](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [Upgrade guide](UPGRADE.md) · [Changelog](CHANGELOG.md) · [Build](BUILD.md)
 
 Launch ChatGPT or Codex on Windows with a SOCKS5 proxy for the current session. This small Rust launcher also offers a normal launch and leaves Windows proxy settings and existing shortcuts alone.
 
-**New in v1.1** · Click **English** at the top of the window to switch from Simplified Chinese. Click **简体中文** to switch back. You can do this during a session without resetting the connection, traffic counters or form fields. The launcher remembers your choice.
+**New in 1.2** · Use the blue **Skydive proxy** button while ChatGPT stays open. Skydive gets a separate port and connection status. This requires a compatible Windows Store build and an eligible account. Startup asks permission to briefly set your user `HTTPS_PROXY`. Other apps opened in that interval may inherit it. Read the [upgrade and usage guide](UPGRADE.md) first.
 
-![English interface preview with the language switch, app paths, proxy settings and launch buttons](docs/en.png)
+![English interface preview with the language switch, app paths, proxy settings, dedicated Skydive relay and desktop launch buttons](docs/en.png)
 
 *Layout preview with sample paths and values.*
 
@@ -14,21 +14,28 @@ Launch ChatGPT or Codex on Windows with a SOCKS5 proxy for the current session. 
 
 You need Windows 10 or 11 on x64, the ChatGPT or Codex desktop app or the Codex CLI, and a working SOCKS5 service. The portable build runs without Rust or Python installed.
 
-1. Download `CodexProxy-v1.1.0-Windows-x64.zip` from the [v1.1.0 release](https://github.com/zero2019/CodexProxy/releases/tag/v1.1.0). The executable is unsigned. Check the download as described below, extract it and run `CodexProxy.exe`.
+1. Download `CodexProxy-v1.2.0-Windows-x64.zip` from the [v1.2.0 release](https://github.com/zero2019/CodexProxy/releases/tag/v1.2.0). The executable is unsigned. Check the download as described below, extract it and run `CodexProxy.exe`.
 2. Click **English**. Under **Paths**, check the detected location on this PC. Use **Detect**, or choose **Folder** or **File** to select `ChatGPT.exe` or `Codex.exe`. **All paths** shows the running app, selected target and working folder. Leave **Start in** blank to use your home folder.
 3. Enter the SOCKS5 hostname or IP and the port in separate fields. Omit `socks5://`. The initial values, `127.0.0.1` and `10808`, work only if your proxy listens on that port on this PC. Supply both credentials if your proxy requires authentication.
 4. Click **Test proxy**, then **Proxy launch**. If the desktop app is already running, save your work and fully quit it from the system tray. The launcher can wait and start the app once it exits.
 5. Send a message. Check the OpenAI connection count near the bottom and **Total traffic** at the top. Use **Hide to tray** to keep forwarding. Quitting the launcher interrupts the proxy session.
 
+### Start Skydive separately
+
+1. Complete initial setup in the Store version of ChatGPT, then fully quit Skydive from the taskbar. Keep ChatGPT open.
+2. Check the SOCKS5 settings. Click **Skydive proxy**, read the temporary environment notice and confirm. An existing `HTTPS_PROXY` cancels the operation.
+3. Send a text request in Skydive. Look for **OpenAI connection verified** in its own row. This means at least one relayed connection matched both process and domain checks. The top traffic counters alone cannot confirm Skydive traffic.
+4. Click **Stop forwarding** to disconnect only this relay. See [status, cleanup and rollback](UPGRADE.md).
+
 ### Return to normal mode
 
-Fully quit the proxied app and wait for forwarding to stop. Click **Normal launch** or use your original desktop shortcut. Existing network settings, including any system proxy or VPN, still apply.
+Fully quit the proxied app and wait for forwarding to stop. Click **Normal launch** or use your original desktop shortcut. Existing network settings, including any system proxy or VPN, still apply. Stop the Skydive relay separately.
 
-### Upgrade from 1.0
+### Upgrade from 1.0 or 1.1
 
-Quit the app and the previous launcher before starting the new version. Keep `%LOCALAPPDATA%\CodexProxyRust\settings.json` in place. Version 1.1 reuses your saved proxy, app path and working folder. If you never saved the proxy address, check the defaults before launching.
+Quit the app and the previous launcher before starting the new version. Keep `%LOCALAPPDATA%\CodexProxyRust\settings.json` in place. Version 1.2 reuses your saved proxy, app path and working folder. If you never saved the proxy address, check the defaults before launching.
 
-Switching languages saves only your language preference. **Save** and launching the app also try to save the server, port and paths. The launcher keeps proxy credentials in memory for the current run. Language selection applies to the launcher alone. Windows file dialogs, standard buttons and system error messages may follow the Windows display language.
+Use **English** and **简体中文** at the top of the window. Switching languages saves only your language preference. **Save** and launching a desktop or CLI target also try to save the server, port and paths. The launcher keeps proxy credentials in memory for the current run. Language selection applies to the launcher alone. Windows file dialogs, standard buttons and system error messages may follow the Windows display language.
 
 ## How it works
 
@@ -51,7 +58,7 @@ Switching languages saves only your language preference. **Save** and launching 
 Save the ZIP and `SHA256SUMS.txt` from the same release in one folder. Open PowerShell there and compare the hash values reported by these commands.
 
 ~~~powershell
-Get-FileHash .\CodexProxy-v1.1.0-Windows-x64.zip -Algorithm SHA256
+Get-FileHash .\CodexProxy-v1.2.0-Windows-x64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ~~~
 

@@ -43,14 +43,19 @@ Host tests use local mock servers. The cross-target `--no-run` step checks that 
 
 ## Windows checklist · Windows 实机检查
 
-1. Start with a saved 1.0 configuration. Verify the proxy, app and working folder under **All paths**.
-   使用 1.0 的配置启动，核对代理地址，点 **完整路径** 对照程序和工作目录。
+1. Start with a saved 1.0 or 1.1 configuration. Verify the proxy, app and working folder under **All paths**.
+   使用 1.0 或 1.1 的配置启动，核对代理地址，点 **完整路径** 对照程序和工作目录。
 2. Edit a field without saving, switch languages twice, then restart without saving. Check the original saved value and the last language. Repeat during forwarding and check the traffic counters.
    修改一项输入，先不保存，来回切换语言后退出重开。核对原来保存的值和最后一次选择的语言。转发过程中再切换一次，查看连接和流量计数。
 3. Test a folder with spaces and Chinese characters. Check both languages in dialogs, the tray and the running status. Test both desktop and CLI targets where available.
    选择含空格和中文的路径，核对两种语言下的弹窗、托盘和运行状态。有条件时分别测试桌面版和命令行版。
 4. Quit the proxied app fully. Check that forwarding stops, then use **Normal launch** and the original shortcut in turn.
    完全退出通过代理启动的应用，确认转发停止，再分别检查 **普通启动** 和原有快捷方式。
+
+5. On a trusted test PC with an eligible Store app, quit Skydive and leave the desktop running. Cancel the Skydive prompt. Check that the user environment is unchanged. Repeat with an existing HTTPS_PROXY and verify a safe refusal.
+   在可信测试电脑上保持桌面版运行，退出 Skydive。取消按钮确认框，核对用户环境未改变。已有 HTTPS_PROXY 时验证启动器会停止操作。
+6. With no conflicting proxy variable, start Skydive and check that the temporary value is gone after activation. Send a text request and compare both relays. Stop Skydive forwarding and confirm that desktop chat continues.
+   在没有冲突变量的测试环境启动 Skydive，检查临时设置是否已清理。发送文字请求，核对两个端口的计数。停止 Skydive 转发，确认桌面聊天仍然正常。
 
 ## Versioning · 版本管理
 
