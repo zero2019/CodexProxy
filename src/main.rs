@@ -5,6 +5,7 @@ mod net;
 mod paths;
 #[cfg(windows)]
 mod platform;
+mod skydive;
 #[cfg(test)]
 mod tests;
 #[cfg(windows)]
@@ -13,7 +14,9 @@ mod ui;
 mod view;
 #[cfg(windows)]
 fn main() {
-    ui::run()
+    if !skydive::windows::is_cleanup_helper() {
+        ui::run()
+    }
 }
 #[cfg(not(windows))]
 fn main() {

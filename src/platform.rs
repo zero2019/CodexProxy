@@ -10,7 +10,10 @@ use std::{
 };
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_INSUFFICIENT_BUFFER, INVALID_HANDLE_VALUE},
-    Storage::Packaging::Appx::{GetPackagePathByFullName, GetPackagesByPackageFamily},
+    Storage::Packaging::Appx::{
+        ClosePackageInfo, GetPackageApplicationIds, GetPackagePathByFullName,
+        GetPackagesByPackageFamily, OpenPackageInfoByFullName,
+    },
     System::{Diagnostics::ToolHelp::*, RemoteDesktop::ProcessIdToSessionId, Threading::*},
 };
 pub fn wide(v: &str) -> Vec<u16> {
@@ -24,20 +27,28 @@ pub struct Running {
     pub desktop: Option<PathBuf>,
     pub backend: Option<PathBuf>,
     pub desktop_seen: bool,
+    pub skydive_seen: bool,
     pub scan_error: bool,
 }
 pub fn running() -> Running {
+    scan(None).0
+}
+// Check process identity in the current logon session only. Skydive can
+// deny OpenProcess, so use the snapshot name, parent and session ID.
+fn scan(client: Option<u32>) -> (Running, bool) {
+    let mut ids = Vec::new();
+    let mut source = None;
     let mut out = Running::default();
     unsafe {
         let mut own = 0;
         if ProcessIdToSessionId(GetCurrentProcessId(), &mut own) == 0 {
             out.scan_error = true;
-            return out;
+            return (out, false);
         }
         let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
         if snap == INVALID_HANDLE_VALUE {
             out.scan_error = true;
-            return out;
+            return (out, false);
         }
         let mut entry: PROCESSENTRY32W = std::mem::zeroed();
         entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
@@ -50,39 +61,147 @@ pub fn running() -> Running {
                 .to_string_lossy()
                 .to_ascii_lowercase();
             let mut current = 0;
-            if (name == "chatgpt.exe" && out.desktop.is_none()
-                || name == "codex.exe" && (out.backend.is_none() || out.desktop.is_none()))
-                && ProcessIdToSessionId(entry.th32ProcessID, &mut current) != 0
+            let pid = entry.th32ProcessID;
+            let sky = name == "skydive.exe";
+            let origin = client == Some(pid);
+            let desktop = client.is_none()
+                && (name == "chatgpt.exe" && out.desktop.is_none()
+                    || name == "codex.exe" && (out.backend.is_none() || out.desktop.is_none()));
+            if (sky || origin || desktop)
+                && ProcessIdToSessionId(pid, &mut current) != 0
                 && current == own
             {
-                if name == "chatgpt.exe" {
-                    out.desktop_seen = true
+                if sky {
+                    out.skydive_seen = true;
+                    ids.push(pid);
                 }
-                let proc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
-                if !proc.is_null() {
-                    let mut buf = vec![0u16; 32768];
-                    let mut len = buf.len() as u32;
-                    if QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) != 0 {
-                        let path = PathBuf::from(from_wide(&buf[..len as usize]));
-                        if name == "chatgpt.exe" || !cli(&path) {
-                            out.desktop_seen = true;
-                            if out.desktop.is_none() || name == "chatgpt.exe" {
-                                out.desktop = Some(path)
-                            }
-                        } else {
-                            out.backend.get_or_insert(path);
-                        }
+                if origin {
+                    source = Some((name.clone(), entry.th32ParentProcessID));
+                }
+                if desktop {
+                    if name == "chatgpt.exe" {
+                        out.desktop_seen = true
                     }
-                    CloseHandle(proc);
+                    let proc =
+                        OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, entry.th32ProcessID);
+                    if !proc.is_null() {
+                        let mut buf = vec![0u16; 32768];
+                        let mut len = buf.len() as u32;
+                        if QueryFullProcessImageNameW(proc, 0, buf.as_mut_ptr(), &mut len) != 0 {
+                            let path = PathBuf::from(from_wide(&buf[..len as usize]));
+                            if name == "chatgpt.exe" || !cli(&path) {
+                                out.desktop_seen = true;
+                                if out.desktop.is_none() || name == "chatgpt.exe" {
+                                    out.desktop = Some(path)
+                                }
+                            } else {
+                                out.backend.get_or_insert(path);
+                            }
+                        }
+                        CloseHandle(proc);
+                    }
                 }
             }
             go = Process32NextW(snap, &mut entry);
         }
         CloseHandle(snap);
     }
-    out
+    let matched = source
+        .is_some_and(|(name, parent)| crate::skydive::belongs_to_skydive(&name, parent, &ids));
+    (out, matched)
 }
+
+/// Match the client side of this one loopback flow. Snapshot races or
+/// denied lookups yield no attribution, never a false success by default.
+pub fn skydive_client(peer: std::net::SocketAddr, local: std::net::SocketAddr) -> bool {
+    use windows_sys::Win32::NetworkManagement::IpHelper::{
+        GetExtendedTcpTable, MIB_TCPROW_OWNER_PID, TCP_TABLE_OWNER_PID_CONNECTIONS,
+    };
+    let (std::net::SocketAddr::V4(peer), std::net::SocketAddr::V4(local)) = (peer, local) else {
+        return false;
+    };
+    const AF_INET: u32 = 2;
+    let mut size = 0u32;
+    let query = |ptr, n: &mut u32| unsafe {
+        GetExtendedTcpTable(ptr, n, 0, AF_INET, TCP_TABLE_OWNER_PID_CONNECTIONS, 0)
+    };
+    if query(null_mut(), &mut size) != ERROR_INSUFFICIENT_BUFFER {
+        return false;
+    }
+    for _ in 0..3 {
+        if !(4..=16 * 1024 * 1024).contains(&size) {
+            return false;
+        }
+        // MIB_TCPTABLE_OWNER_PID consists of a DWORD count and DWORD-aligned rows.
+        let mut table = vec![0u32; (size as usize).div_ceil(4)];
+        match query(table.as_mut_ptr().cast(), &mut size) {
+            ERROR_INSUFFICIENT_BUFFER => continue,
+            0 => {}
+            _ => return false,
+        }
+        let count = table[0] as usize;
+        if count > (table.len() - 1) * 4 / size_of::<MIB_TCPROW_OWNER_PID>() {
+            return false;
+        }
+        let rows = unsafe {
+            std::slice::from_raw_parts(table[1..].as_ptr().cast::<MIB_TCPROW_OWNER_PID>(), count)
+        };
+        return rows
+            .iter()
+            .find(|r| {
+                r.dwLocalAddr.to_ne_bytes() == peer.ip().octets()
+                    && u16::from_be(r.dwLocalPort as u16) == peer.port()
+                    && r.dwRemoteAddr.to_ne_bytes() == local.ip().octets()
+                    && u16::from_be(r.dwRemotePort as u16) == local.port()
+            })
+            .is_some_and(|r| r.dwOwningPid != 0 && scan(Some(r.dwOwningPid)).1);
+    }
+    false
+}
+
 fn installed_package() -> Option<PathBuf> {
+    package_lookup(|_, path| paths::in_dir(path))
+}
+pub const SKYDIVE_ID: &str = "OpenAI.Codex_2p2nqsd0c76g0!Skydive";
+pub fn has_skydive() -> bool {
+    package_lookup(|full_name, path| {
+        let known = path.join("app/resources/skydive/Skydive.exe");
+        if known.is_file() {
+            return Some(());
+        }
+        // Some Store installations restrict direct reads of the package
+        // directory. Check the registered app IDs before reporting absence.
+        unsafe {
+            let mut info = null_mut();
+            if OpenPackageInfoByFullName(full_name, 0, &mut info) != 0 {
+                return None;
+            }
+            let (mut len, mut n) = (0, 0);
+            let mut found = false;
+            if GetPackageApplicationIds(info, &mut len, null_mut(), &mut n)
+                == ERROR_INSUFFICIENT_BUFFER
+                && len <= 1024 * 1024
+            {
+                let mut buf = vec![0usize; (len as usize).div_ceil(size_of::<usize>())];
+                if GetPackageApplicationIds(info, &mut len, buf.as_mut_ptr().cast(), &mut n) == 0
+                    && n != 0
+                    && len as usize <= std::mem::size_of_val(buf.as_slice())
+                {
+                    // The caller's buffer holds pointers followed by wide strings.
+                    // Match only complete, terminated IDs inside the allocation.
+                    let ids =
+                        std::slice::from_raw_parts(buf.as_ptr().cast::<u16>(), len as usize / 2);
+                    let expected = wide(SKYDIVE_ID);
+                    found = ids.windows(expected.len()).any(|id| id == expected);
+                }
+            }
+            ClosePackageInfo(info);
+            found.then_some(())
+        }
+    })
+    .is_some()
+}
+fn package_lookup<T>(mut f: impl FnMut(*const u16, &Path) -> Option<T>) -> Option<T> {
     let family = wide("OpenAI.Codex_2p2nqsd0c76g0");
     unsafe {
         let (mut count, mut len) = (0, 0);
@@ -117,7 +236,7 @@ fn installed_package() -> Option<PathBuf> {
             let mut n = buf.len() as u32;
             if GetPackagePathByFullName(ptr, &mut n, buf.as_mut_ptr()) == 0 {
                 let p = PathBuf::from(from_wide(&buf));
-                if let Some(e) = paths::in_dir(&p) {
+                if let Some(e) = f(ptr, &p) {
                     return Some(e);
                 }
             }

@@ -304,3 +304,83 @@ fn closing_session_releases_idle_tunnel() {
     }
     assert_eq!(meter.active.load(Relaxed), 0);
 }
+
+#[test]
+fn skydive_relay_is_separate_and_checks_the_destination_and_owner() {
+    use crate::skydive::{Activity, Session};
+    let (l, p) = mock();
+    let normal = Bridge::open(p.clone()).unwrap();
+    let sky = Session::new(
+        Bridge::open_with(p, |peer, local| {
+            peer.ip().is_loopback() && local.ip().is_loopback() && peer.port() != local.port()
+        })
+        .unwrap(),
+    );
+    assert_ne!(normal.addr, sky.bridge.addr);
+    assert_eq!(sky.counters(), (Activity::Waiting, 0));
+    let server = thread::spawn(move || {
+        for host in [
+            "skydive.openai.com.example",
+            "chatgpt.com",
+            "api.openai.com",
+            "chatgpt.com",
+        ] {
+            let mut s = l.accept().unwrap().0;
+            check_proxy(&mut s, false, host.as_bytes(), 443, 0);
+            assert_eq!(read(&mut s, 1), b"x");
+            s.write_all(b"y").unwrap();
+        }
+    });
+    let request = |b: &Bridge, host: &str| {
+        let mut c = client(b);
+        write!(c, "CONNECT {host}:443 HTTP/1.1\r\nHost: {host}\r\n\r\nx").unwrap();
+        c.shutdown(Shutdown::Write).unwrap();
+        assert_eq!(read(&mut c, OK.len()), OK);
+        assert_eq!(read(&mut c, 1), b"y");
+    };
+    request(&sky.bridge, "skydive.openai.com.example");
+    assert_eq!(sky.counters().0, Activity::Other);
+    request(&normal, "chatgpt.com");
+    assert_eq!(normal.stats.skydive_openai.load(Relaxed), 0);
+    assert_eq!(sky.counters().0, Activity::Other);
+    request(&sky.bridge, "api.openai.com");
+    assert_eq!(sky.counters().0, Activity::Confirmed(1));
+    for _ in 0..100 {
+        if sky.counters().1 == 4 {
+            break;
+        }
+        thread::sleep(Duration::from_millis(5));
+    }
+    assert_eq!(sky.counters().1, 4);
+    drop(sky);
+    request(&normal, "chatgpt.com");
+    assert_eq!(normal.stats.total.load(Relaxed), 2);
+    server.join().unwrap();
+}
+
+#[test]
+fn skydive_session_survives_brief_process_gaps_and_scan_failures() {
+    let (_l, p) = mock();
+    let mut s = crate::skydive::Session::new(Bridge::open(p).unwrap());
+    for (alive, error) in [
+        (true, false),
+        (false, false),
+        (false, false),
+        (false, true),
+        (false, false),
+        (true, false),
+        (false, false),
+        (false, false),
+    ] {
+        assert!(!s.ended(alive, error));
+    }
+    assert!(s.ended(false, false));
+}
+
+#[test]
+fn upgrade_preserves_v11_fields_and_keeps_skydive_state_out_of_settings() {
+    let saved = serde_json::json!({"host":"test.example","port":9876,"language":"en",
+        "manual_exe":"D:\\工具\\ChatGPT.exe","work_dir":"C:\\Demo Project"});
+    let settings: Settings = serde_json::from_value(saved.clone()).unwrap();
+    assert_eq!(serde_json::to_value(&settings).unwrap(), saved);
+}

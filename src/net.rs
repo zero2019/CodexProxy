@@ -270,6 +270,7 @@ pub struct Stats {
     pub active: AtomicUsize,
     pub total: AtomicU64,
     pub openai: AtomicU64,
+    pub skydive_openai: AtomicU64,
     pub errors: AtomicU64,
     slots: AtomicUsize,
     stop: AtomicBool,
@@ -293,6 +294,12 @@ pub struct Bridge {
 }
 impl Bridge {
     pub fn open(proxy: Proxy) -> io::Result<Self> {
+        Self::open_with(proxy, |_, _| false)
+    }
+    pub fn open_with(
+        proxy: Proxy,
+        classify: fn(SocketAddr, SocketAddr) -> bool,
+    ) -> io::Result<Self> {
         proxy.validate().map_err(err)?;
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
         let addr = listener.local_addr()?;
@@ -317,7 +324,8 @@ impl Bridge {
                             if thread::Builder::new()
                                 .stack_size(512 * 1024)
                                 .spawn(move || {
-                                    let _ = handle(c, &upstream, &meter);
+                                    let identified = classify(peer, addr);
+                                    let _ = handle(c, &upstream, &meter, identified);
                                     meter.slots.fetch_sub(1, Relaxed);
                                 })
                                 .is_err()
@@ -375,7 +383,7 @@ fn target(text: &str, default: Option<u16>) -> io::Result<(String, u16)> {
     }
     Ok((host.to_ascii_lowercase(), port))
 }
-fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>) -> io::Result<()> {
+fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>, skydive: bool) -> io::Result<()> {
     let client_guard = st.track(&client)?;
     client.set_nodelay(true)?;
     client.set_read_timeout(Some(Duration::from_secs(12)))?;
@@ -474,6 +482,9 @@ fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>) -> io::Result<()> {
         .any(|s| host == *s || host.ends_with(&format!(".{s}")))
     {
         st.openai.fetch_add(1, Relaxed);
+        if skydive {
+            st.skydive_openai.fetch_add(1, Relaxed);
+        }
     }
     transfer(remote, client, &st.down);
     // Once the upstream response channel closes, release any idle local reader.

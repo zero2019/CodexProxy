@@ -14,7 +14,7 @@ use windows_sys::Win32::{
     UI::{Controls::*, Input::KeyboardAndMouse::GetFocus, WindowsAndMessaging::*},
 };
 pub const WIDTH: i32 = 800;
-pub const HEIGHT: i32 = 638;
+pub const HEIGHT: i32 = 708;
 pub const TRAY: i32 = 101;
 pub const AUTO: i32 = 102;
 pub const FOLDER: i32 = 103;
@@ -28,6 +28,7 @@ pub const NORMAL: i32 = 110;
 pub const START: i32 = 111;
 pub const DETAIL: i32 = 112;
 pub const LANG: i32 = 113;
+pub const SKYDIVE: i32 = 114;
 pub const ACTUAL: i32 = 201;
 pub const EXE: i32 = 202;
 pub const CWD: i32 = 203;
@@ -44,7 +45,7 @@ const FIELDS: [(i32, i32, i32, i32, &str); 7] = [
     (USER, 347, 424, 187, "可留空"),
     (PASS, 546, 424, 212, "仅本次有效"),
 ];
-const BUTTONS: [(i32, i32, i32, i32, i32, &str); 13] = [
+const BUTTONS: [(i32, i32, i32, i32, i32, &str); 14] = [
     (LANG, 402, 17, 104, 32, "English"),
     (TRAY, 667, 17, 110, 32, "收至托盘"),
     (DETAIL, 551, 174, 96, 30, "完整路径"),
@@ -55,9 +56,10 @@ const BUTTONS: [(i32, i32, i32, i32, i32, &str); 13] = [
     (CLEAR, 671, 306, 86, 34, "清空"),
     (TEST, 42, 476, 100, 32, "测试代理"),
     (EXITIP, 151, 476, 100, 32, "查询出口"),
-    (SAVE, 24, 576, 113, 41, "保存设置"),
-    (NORMAL, 477, 576, 133, 41, "普通启动"),
-    (START, 622, 576, 155, 41, "代理启动"),
+    (SKYDIVE, 582, 546, 175, 36, "Skydive 代理"),
+    (SAVE, 24, 646, 113, 41, "保存设置"),
+    (NORMAL, 477, 646, 133, 41, "普通启动"),
+    (START, 622, 646, 155, 41, "代理启动"),
 ];
 pub const LOCKED: [i32; 14] = [
     AUTO, FOLDER, FILE, WORK, CLEAR, SAVE, NORMAL, EXE, CWD, HOST, PORT, USER, PASS, START,
@@ -84,6 +86,9 @@ pub struct View {
     pub message: Caption,
     pub retry: bool,
     pub details: Caption,
+    pub sky_state: String,
+    pub sky_color: u32,
+    pub sky_detail: Caption,
 }
 thread_local! {
     pub static VIEW:RefCell<View>=RefCell::new(View::default());
@@ -214,6 +219,16 @@ unsafe fn scene(dc: HDC, v: &View) {
         DT_CENTER,
         true,
     );
+    label(
+        dc,
+        concat!("v", env!("CARGO_PKG_VERSION")),
+        rect(315, 19, 78, 26),
+        13,
+        false,
+        DIM,
+        DT_LEFT,
+        true,
+    );
     let badge_bg = match v.color {
         GOOD => 0xd6f2e8,
         BAD => 0xfce6df,
@@ -337,6 +352,38 @@ unsafe fn scene(dc: HDC, v: &View) {
         DT_LEFT,
         false,
     );
+    round(dc, rect(23, 534, 754, 60), 20, WHITE, LINE);
+    label(
+        dc,
+        "Skydive",
+        rect(42, 538, 76, 26),
+        17,
+        true,
+        INK,
+        DT_LEFT,
+        true,
+    );
+    round(dc, rect(126, 547, 8, 8), 8, v.sky_color, v.sky_color);
+    label(
+        dc,
+        &v.sky_state,
+        rect(143, 538, 415, 26),
+        13,
+        true,
+        v.sky_color,
+        DT_LEFT,
+        false,
+    );
+    label(
+        dc,
+        &v.sky_detail.read(),
+        rect(42, 564, 528, 22),
+        13,
+        false,
+        DIM,
+        DT_LEFT,
+        false,
+    );
     for (id, x, y, w, _) in FIELDS {
         let focused = GetDlgCtrlID(GetFocus()) == id;
         let border = if focused {
@@ -359,7 +406,7 @@ unsafe fn scene(dc: HDC, v: &View) {
                 ""
             }
         ),
-        rect(26, 529, 750, 22),
+        rect(26, 599, 750, 22),
         14,
         true,
         v.color,
@@ -369,7 +416,7 @@ unsafe fn scene(dc: HDC, v: &View) {
     label(
         dc,
         &v.details.read(),
-        rect(26, 550, 748, 20),
+        rect(26, 620, 748, 20),
         12,
         false,
         DIM,
@@ -379,7 +426,7 @@ unsafe fn scene(dc: HDC, v: &View) {
     label(
         dc,
         "设置仅保存在本机",
-        rect(151, 577, 260, 38),
+        rect(151, 647, 260, 38),
         13,
         false,
         DIM,
@@ -410,7 +457,7 @@ pub unsafe fn get(h: HWND, id: i32) -> String {
 }
 pub unsafe fn set(h: HWND, id: i32, txt: &str) {
     let ctl = GetDlgItem(h, id);
-    let txt = if id == START || id == ACTUAL {
+    let txt = if matches!(id, START | ACTUAL | SKYDIVE) {
         tr(txt)
     } else {
         txt
@@ -443,6 +490,8 @@ pub unsafe fn button(info: &DRAWITEMSTRUCT) {
         (if pressed { 0x045a49 } else { 0x007963 }, WHITE, GOOD)
     } else if pressed {
         (0xd7efe8, GOOD, GOOD)
+    } else if id == SKYDIVE {
+        (0xe8f1fc, 0x194f87, 0xb8cfe9)
     } else if id == NORMAL {
         (0xe3efed, GOOD, 0xb7d5ce)
     } else {
@@ -454,7 +503,7 @@ pub unsafe fn button(info: &DRAWITEMSTRUCT) {
         &text(info.hwndItem),
         r,
         if main { 16 } else { 14 },
-        matches!(id, NORMAL | START),
+        matches!(id, NORMAL | START | SKYDIVE),
         fg,
         DT_CENTER,
         false,
