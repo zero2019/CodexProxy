@@ -1,14 +1,26 @@
 # Codex Proxy
 
-[简体中文](README.zh-CN.md) · **English**　|　[Download for Windows x64](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [Upgrade guide](UPGRADE.md) · [Changelog](CHANGELOG.md) · [Build](BUILD.md)
+[简体中文](README.zh-CN.md) · **English**　|　[Download for Windows x64](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [Upgrade and rollback](UPGRADE.md) · [Changelog](CHANGELOG.md) · [Build](BUILD.md)
 
 Launch ChatGPT or Codex on Windows with a SOCKS5 proxy for the current session. This small Rust launcher also offers a normal launch and leaves Windows proxy settings and existing shortcuts alone.
 
-**New in 1.2** · Use the blue **Skydive proxy** button while ChatGPT stays open. Skydive gets a separate port and connection status. This requires a compatible Windows Store build and an eligible account. Startup asks permission to briefly set your user `HTTPS_PROXY`. Other apps opened in that interval may inherit it. Read the [upgrade and usage guide](UPGRADE.md) first.
+**v1.2.0 adds automatic proxying for Skydive from the ChatGPT sidebar.** If you downloaded the earlier build with the separate blue button, download the replacement ZIP and checksum file.
 
-![English interface preview with the language switch, app paths, proxy settings, dedicated Skydive relay and desktop launch buttons](docs/en.png)
+Click **English** at the top of the window to switch from Simplified Chinese. Click **简体中文** to switch back. You can do this during a session without resetting the connection, traffic counters or form fields. The launcher remembers your choice.
+
+![English interface preview with the language switch, app paths, proxy settings and launch buttons](docs/en.png)
 
 *Layout preview with sample paths and values.*
+
+## Open Skydive from the sidebar
+
+Save your work and quit any previous Skydive, ChatGPT and launcher processes. Start the desktop app with **Proxy launch**. You can open and reopen Skydive from the ChatGPT sidebar at any time. Both use the same relay and SOCKS5 service. Quitting the desktop or launcher stops forwarding.
+
+**A proxied desktop session temporarily sets user `HTTPS_PROXY`.** Other newly opened apps may inherit this value. The launcher preserves existing settings and later edits. Cleanup runs at session end, with a helper for abnormal exits and recovery on the next start. Only use a trusted machine where user environment changes are allowed. Normal launch, standalone proxy tests and CLI launches do not install this variable.
+
+Send a text request in Skydive. Look for **Skydive connection to OpenAI verified** at the bottom. The overall traffic counter cannot establish that Skydive used the relay. See the [status and cleanup notes](UPGRADE.md).
+
+For background, see [OpenAI sidebar instructions](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows), [Windows process environment observations](https://github.com/openai/codex/issues/71752) and [user proxy compatibility reports](https://github.com/openai/codex/issues/71399). Results depend on the client build.
 
 ## Get started
 
@@ -20,22 +32,15 @@ You need Windows 10 or 11 on x64, the ChatGPT or Codex desktop app or the Codex 
 4. Click **Test proxy**, then **Proxy launch**. If the desktop app is already running, save your work and fully quit it from the system tray. The launcher can wait and start the app once it exits.
 5. Send a message. Check the OpenAI connection count near the bottom and **Total traffic** at the top. Use **Hide to tray** to keep forwarding. Quitting the launcher interrupts the proxy session.
 
-### Start Skydive separately
-
-1. Complete initial setup in the Store version of ChatGPT, then fully quit Skydive from the taskbar. Keep ChatGPT open.
-2. Check the SOCKS5 settings. Click **Skydive proxy**, read the temporary environment notice and confirm. An existing `HTTPS_PROXY` cancels the operation.
-3. Send a text request in Skydive. Look for **OpenAI connection verified** in its own row. This means at least one relayed connection matched both process and domain checks. The top traffic counters alone cannot confirm Skydive traffic.
-4. Click **Stop forwarding** to disconnect only this relay. See [status, cleanup and rollback](UPGRADE.md).
-
 ### Return to normal mode
 
-Fully quit the proxied app and wait for forwarding to stop. Click **Normal launch** or use your original desktop shortcut. Existing network settings, including any system proxy or VPN, still apply. Stop the Skydive relay separately.
+Fully quit the proxied app and wait for forwarding to stop. Click **Normal launch** or use your original desktop shortcut. Existing network settings, including any system proxy or VPN, still apply.
 
-### Upgrade from 1.0 or 1.1
+### Upgrade from a previous version
 
-Quit the app and the previous launcher before starting the new version. Keep `%LOCALAPPDATA%\CodexProxyRust\settings.json` in place. Version 1.2 reuses your saved proxy, app path and working folder. If you never saved the proxy address, check the defaults before launching.
+Quit the app and the previous launcher before starting the new version. Keep `%LOCALAPPDATA%\CodexProxyRust\settings.json` in place. See the [upgrade guide](UPGRADE.md). Version 1.2 reuses your saved proxy, app path and working folder. If you never saved the proxy address, check the defaults before launching.
 
-Use **English** and **简体中文** at the top of the window. Switching languages saves only your language preference. **Save** and launching a desktop or CLI target also try to save the server, port and paths. The launcher keeps proxy credentials in memory for the current run. Language selection applies to the launcher alone. Windows file dialogs, standard buttons and system error messages may follow the Windows display language.
+Switching languages saves only your language preference. **Save** and launching the app also try to save the server, port and paths. The launcher keeps proxy credentials in memory for the current run. Language selection applies to the launcher alone. Windows file dialogs, standard buttons and system error messages may follow the Windows display language.
 
 ## How it works
 
@@ -62,6 +67,6 @@ Get-FileHash .\CodexProxy-v1.2.0-Windows-x64.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ~~~
 
-[Build and test](BUILD.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
+[Build and test](BUILD.md) · [Upgrade and rollback](UPGRADE.md) · [Changelog](CHANGELOG.md) · [Third-party notices](THIRD_PARTY_NOTICES.txt)
 
 This independent community project is unaffiliated with OpenAI. ChatGPT, Codex and a SOCKS5 service are supplied separately.

@@ -306,81 +306,136 @@ fn closing_session_releases_idle_tunnel() {
 }
 
 #[test]
-fn skydive_relay_is_separate_and_checks_the_destination_and_owner() {
-    use crate::skydive::{Activity, Session};
-    let (l, p) = mock();
-    let normal = Bridge::open(p.clone()).unwrap();
-    let sky = Session::new(
-        Bridge::open_with(p, |peer, local| {
-            peer.ip().is_loopback() && local.ip().is_loopback() && peer.port() != local.port()
-        })
-        .unwrap(),
-    );
-    assert_ne!(normal.addr, sky.bridge.addr);
-    assert_eq!(sky.counters(), (Activity::Waiting, 0));
+fn shared_desktop_and_sidebar_use_one_authenticated_socks5_endpoint() {
+    exercise_sidebar(Duration::ZERO);
+}
+
+#[test]
+#[ignore = "13-second real-time idle check"]
+fn sidebar_after_more_than_twelve_seconds_still_uses_the_same_relay() {
+    exercise_sidebar(Duration::from_secs(13));
+}
+
+fn exercise_sidebar(delay: Duration) {
+    use crate::sidebar::Id;
+    // Each expected PID is a fixture, not a Windows process lookup.
+    // Assign the source by the peer TCP port so independent clients can coexist.
+    use std::sync::Mutex;
+    static CLIENTS: Mutex<Vec<(u16, u16, u32)>> = Mutex::new(Vec::new());
+    let (listener, mut proxy) = mock();
+    proxy.user = "test".into();
+    proxy.password = "p@ss!".into();
+    let b = Bridge::open_with(proxy, |peer, relay| {
+        // The test associates each client before sending its request.
+        CLIENTS
+            .lock()
+            .unwrap()
+            .iter()
+            .find(|(port, local, _)| *port == peer.port() && *local == relay.port())
+            .map(|(_, _, pid)| *pid)
+    })
+    .unwrap();
+    let id = Id {
+        pid: 111,
+        started: 222,
+        port: b.addr.port(),
+    };
+    let desktop = Plan {
+        exe: PathBuf::from("ChatGPT.exe"),
+        work: std::env::temp_dir(),
+        console: false,
+    };
+    let cmd = desktop.command(Some(b.addr));
+    let url = id.url();
+    assert!(cmd
+        .get_envs()
+        .any(|(k, v)| k == "HTTPS_PROXY" && v == Some(std::ffi::OsStr::new(&url))));
+    assert!(!cmd.get_args().any(|s| s == "--open-skydive"));
+    assert!(b.addr.ip().is_loopback());
     let server = thread::spawn(move || {
-        for host in [
-            "skydive.openai.com.example",
-            "chatgpt.com",
-            "api.openai.com",
-            "chatgpt.com",
-        ] {
-            let mut s = l.accept().unwrap().0;
-            check_proxy(&mut s, false, host.as_bytes(), 443, 0);
-            assert_eq!(read(&mut s, 1), b"x");
-            s.write_all(b"y").unwrap();
+        for idx in 0..4u8 {
+            let mut s = listener.accept().unwrap().0;
+            check_proxy(&mut s, true, b"chatgpt.com", 443, 0);
+            assert_eq!(read(&mut s, 1), [idx]);
+            s.write_all(&[idx + 1]).unwrap();
         }
     });
-    let request = |b: &Bridge, host: &str| {
-        let mut c = client(b);
-        write!(c, "CONNECT {host}:443 HTTP/1.1\r\nHost: {host}\r\n\r\nx").unwrap();
+    // One desktop request, the first sidebar launch, a new instance
+    // after closing it, and another desktop request.
+    for (idx, (pid, expected)) in [(0, 0), (101, 1), (202, 2), (0, 2)].into_iter().enumerate() {
+        if idx == 1 {
+            thread::sleep(delay);
+        }
+        let mut c = client(&b);
+        let port = c.local_addr().unwrap().port();
+        if pid != 0 {
+            CLIENTS.lock().unwrap().push((port, b.addr.port(), pid));
+        }
+        c.write_all(b"CONNECT chatgpt.com:443 HTTP/1.1\r\nHost: chatgpt.com:443\r\n\r\n")
+            .unwrap();
+        c.write_all(&[idx as u8]).unwrap();
         c.shutdown(Shutdown::Write).unwrap();
         assert_eq!(read(&mut c, OK.len()), OK);
-        assert_eq!(read(&mut c, 1), b"y");
-    };
-    request(&sky.bridge, "skydive.openai.com.example");
-    assert_eq!(sky.counters().0, Activity::Other);
-    request(&normal, "chatgpt.com");
-    assert_eq!(normal.stats.skydive_openai.load(Relaxed), 0);
-    assert_eq!(sky.counters().0, Activity::Other);
-    request(&sky.bridge, "api.openai.com");
-    assert_eq!(sky.counters().0, Activity::Confirmed(1));
-    for _ in 0..100 {
-        if sky.counters().1 == 4 {
-            break;
+        assert_eq!(read(&mut c, 1), [idx as u8 + 1]);
+        assert_eq!(b.stats.skydive_openai.load(Relaxed), expected);
+        if pid != 0 {
+            assert_eq!(b.stats.skydive_pid.load(Relaxed), pid);
         }
-        thread::sleep(Duration::from_millis(5));
+        CLIENTS
+            .lock()
+            .unwrap()
+            .retain(|(p, local, _)| *p != port || *local != b.addr.port());
     }
-    assert_eq!(sky.counters().1, 4);
-    drop(sky);
-    request(&normal, "chatgpt.com");
-    assert_eq!(normal.stats.total.load(Relaxed), 2);
     server.join().unwrap();
+    assert_eq!(b.stats.openai.load(Relaxed), 4);
+    assert_eq!(b.stats.total.load(Relaxed), 4);
 }
 
 #[test]
-fn skydive_session_survives_brief_process_gaps_and_scan_failures() {
-    let (_l, p) = mock();
-    let mut s = crate::skydive::Session::new(Bridge::open(p).unwrap());
-    for (alive, error) in [
-        (true, false),
-        (false, false),
-        (false, false),
-        (false, true),
-        (false, false),
-        (true, false),
-        (false, false),
-        (false, false),
-    ] {
-        assert!(!s.ended(alive, error));
+fn failed_upstream_and_unrelated_domains_do_not_confirm_skydive() {
+    let (listener, proxy) = mock();
+    let b = Bridge::open_with(proxy, |_, _| Some(123)).unwrap();
+    let server = thread::spawn(move || {
+        let mut s = listener.accept().unwrap().0;
+        check_proxy(&mut s, false, b"chatgpt.com", 443, 2);
+        let mut c = listener.accept().unwrap().0;
+        check_proxy(&mut c, false, b"notopenai.com", 443, 0);
+        c.write_all(b"ok").unwrap();
+    });
+    let mut c = client(&b);
+    c.write_all(b"CONNECT chatgpt.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    assert_eq!(read(&mut c, 12), b"HTTP/1.1 502");
+    let mut c = client(&b);
+    c.write_all(b"CONNECT notopenai.com:443 HTTP/1.1\r\n\r\n")
+        .unwrap();
+    c.shutdown(Shutdown::Write).unwrap();
+    assert_eq!(read(&mut c, OK.len()), OK);
+    assert_eq!(read(&mut c, 2), b"ok");
+    server.join().unwrap();
+    assert_eq!(b.stats.openai.load(Relaxed), 0);
+    assert_eq!(b.stats.skydive_openai.load(Relaxed), 0);
+    assert_eq!(b.stats.errors.load(Relaxed), 1);
+}
+
+#[test]
+fn original_settings_and_languages_remain_compatible() {
+    use crate::{
+        i18n::{set_language, tr, Language},
+        sidebar::*,
+    };
+    let old = r#"{"host":"localhost","port":10808,"manual_exe":"D:\\Apps\\ChatGPT.exe","work_dir":"D:\\Example","language":"en"}"#;
+    let settings = serde_json::from_str::<Settings>(old).unwrap();
+    assert_eq!(settings.language, Language::English);
+    assert_eq!(
+        serde_json::to_value(settings).unwrap(),
+        serde_json::from_str::<serde_json::Value>(old).unwrap()
+    );
+    set_language(Language::English);
+    for value in [IN_USE, BUSY, REGISTRY, GUARD, CLEANUP, CHANGED, NOTICE] {
+        assert_ne!(tr(value), value);
     }
-    assert!(s.ended(false, false));
-}
-
-#[test]
-fn upgrade_preserves_v11_fields_and_keeps_skydive_state_out_of_settings() {
-    let saved = serde_json::json!({"host":"test.example","port":9876,"language":"en",
-        "manual_exe":"D:\\工具\\ChatGPT.exe","work_dir":"C:\\Demo Project"});
-    let settings: Settings = serde_json::from_value(saved.clone()).unwrap();
-    assert_eq!(serde_json::to_value(&settings).unwrap(), saved);
+    assert!(tr(NOTICE).contains("HTTPS_PROXY"));
+    set_language(Language::Chinese);
+    assert_eq!(tr(NOTICE), NOTICE);
 }

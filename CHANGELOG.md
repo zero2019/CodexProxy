@@ -4,17 +4,17 @@
 
 ## v1.2.0 · 2027-01-01
 
-- Start the Microsoft Store version of Skydive using a separate HTTP-to-SOCKS5 relay while the main desktop session stays open.
-- Check the local client process and target hostname before showing a verified Skydive connection. Stop its relay independently.
-- Ask before a temporary user-level `HTTPS_PROXY` change. Preserve existing values and later edits. Include cleanup on launch, timeout and failure, a short-lived cleanup helper and recovery on the next launch.
-- Reuse 1.0 and 1.1 settings. The desktop and CLI launch buttons keep their existing behavior.
+- Click **Proxy launch**, then open Skydive at any time from the ChatGPT sidebar. Both apps share the same local relay and SOCKS5 upstream. You can close and reopen Skydive while the desktop proxy is running.
+- Check the status at the bottom of the window. **All paths** includes the cumulative count of Skydive connections verified by process and domain.
+- User `HTTPS_PROXY` is temporarily set for the desktop proxy session. Other apps launched during this interval can inherit it. Existing values and later edits are preserved. The launcher checks ownership before cleanup.
+- This build replaces the earlier v1.2.0 ZIP. Download the new archive and checksum together. It retains the v1.1 window and removes the separate launch button and startup countdown.
 
-- 新增 **Skydive 代理** 按钮。Windows 商店版 Skydive 使用独立的本机转发端口，可与桌面代理同时运行。
-- 根据客户端进程和目标域名判断连接来源，单独显示端口流量，支持独立停止。
-- 确认后才短暂设置用户级 `HTTPS_PROXY`。保留既有配置和用户后续修改。启动成功、超时或失败时尝试清理，另有临时清理进程和再次启动时的恢复检查。
-- 兼容 1.0 与 1.1 的设置，沿用现有桌面和 CLI 启动方式。
+- 点击 **代理启动** 后，随时从 ChatGPT 左侧栏打开 Skydive。两者共用同一个本机端口与 SOCKS5 上游。退出 Skydive 后可以再次从侧栏打开。
+- 底部显示连接状态。**完整路径** 中可查看经进程与目标域名核实的 Skydive 累计连接数。
+- 桌面代理会话期间临时设置用户 `HTTPS_PROXY`，新开的其他应用可能继承。已有配置和用户后续改动会保留。清理前核对会话标记。
+- 此版本已替换原 v1.2.0 安装包。请重新下载压缩包和校验文件。保留 v1.1 界面，移除独立启动按钮和倒计时。
 
-[中文升级指南](UPGRADE.zh-CN.md) · [English upgrade guide](UPGRADE.md) · [Release notes · 发布说明](docs/releases/v1.2.0.md) · [Compare · 查看差异](https://github.com/zero2019/CodexProxy/compare/v1.1.0...v1.2.0)
+[Release notes · 发布说明](docs/releases/v1.2.0.md) · [Compare · 查看差异](https://github.com/zero2019/CodexProxy/compare/v1.1.0...v1.2.0)
 
 ## v1.1.0 · 2026-12-29
 

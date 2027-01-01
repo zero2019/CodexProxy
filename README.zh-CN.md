@@ -1,14 +1,26 @@
 # Codex Proxy
 
-**简体中文** · [English](README.md)　|　[下载 Windows x64 便携版](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [升级指南](UPGRADE.zh-CN.md) · [版本记录](CHANGELOG.md) · [编译说明](BUILD.md)
+**简体中文** · [English](README.md)　|　[下载 Windows x64 便携版](https://github.com/zero2019/CodexProxy/releases/download/v1.2.0/CodexProxy-v1.2.0-Windows-x64.zip) · [升级与回退](UPGRADE.zh-CN.md) · [版本记录](CHANGELOG.md) · [编译说明](BUILD.md)
 
 Codex Proxy 是一个用 Rust 编写的 Windows 启动器。你可以让本次启动的 ChatGPT 或 Codex 使用指定的 SOCKS5 代理，也可以照常启动。原来的桌面快捷方式和 Windows 系统代理设置保持不变。
 
-**1.2 新增蓝色的 Skydive 代理按钮。** ChatGPT 可以保持运行，Skydive 使用独立端口，单独显示连接状态。此功能需要兼容的 Windows 商店版和有使用资格的账号。启动期间会请求短暂设置当前用户的 `HTTPS_PROXY`，其他新开的应用也可能继承它。请先阅读[升级与使用指南](UPGRADE.zh-CN.md)。
+**v1.2.0 正式版支持从 ChatGPT 侧栏自动代理 Skydive。** 若已下载过带蓝色按钮的旧版，请重新下载安装包和校验文件。
 
-![中文界面示意，顶部有 English 按钮，下方是程序位置、代理设置、独立 Skydive 代理和桌面启动按钮](docs/zh-CN.png)
+点击窗口顶部的 **English** 即可切换到英文，再点 **简体中文** 切回来。切换时可以继续使用当前连接，流量计数和正在填写的内容都会保留。下次打开时，启动器会记住你的选择。
+
+![中文界面示意，顶部有 English 按钮，下方是程序位置、代理设置和两种启动方式](docs/zh-CN.png)
 
 *根据窗口布局绘制的示意图，路径和数值仅作示例。*
+
+## 从侧栏打开 Skydive
+
+保存工作并退出旧 Skydive、ChatGPT 和旧启动器。点击绿色 **代理启动** 打开桌面版。之后可随时从 ChatGPT 左侧栏打开 Skydive。两者共用一个本机转发端口和一个 SOCKS5 上游。关闭 Skydive 后仍能再次从侧栏打开。完全退出桌面版或启动器才会停止转发。
+
+**桌面代理会话会临时设置当前用户的 `HTTPS_PROXY`。** 其他新开的应用可能继承它。启动器保留已有的代理值和用户后续改动，正常结束、异常退出和下次启动时均有清理检查。仅在可信且允许更改用户环境的电脑上使用。普通启动、单独测试代理或使用 CLI 时不会安装这个用户变量。
+
+用 Skydive 发送文字消息后，在底部查找 **Skydive 已确认 OpenAI 连接**。仅看到主程序流量增加无法确认 Skydive 已接入。详见[状态与清理说明](UPGRADE.zh-CN.md)。
+
+相关资料包括 [OpenAI 的侧栏说明](https://help.openai.com/en/articles/20001745-using-skydive-on-mac-and-windows)、[Windows 进程变量差异](https://github.com/openai/codex/issues/71752) 和[用户级环境设置的兼容性反馈](https://github.com/openai/codex/issues/71399)。实际效果取决于客户端版本。
 
 ## 第一次使用
 
@@ -20,22 +32,15 @@ Codex Proxy 是一个用 Rust 编写的 Windows 启动器。你可以让本次�
 4. 点击 **测试代理**，验证通过后点 **代理启动**。桌面程序若已打开，请保存工作并从系统托盘完全退出。启动器可以等待旧实例退出后自动启动一次。
 5. 发送一条消息，观察底部的 OpenAI 连接提示和顶部的 **累计流量**。点 **收至托盘** 可保持转发。退出启动器会中断这次代理连接。
 
-### 单独启动 Skydive
-
-1. 在商店版 ChatGPT 完成 Skydive 首次设置后，从任务栏完全退出 Skydive。让 ChatGPT 保持打开。
-2. 核对 SOCKS5 设置，点蓝色 **Skydive 代理**，阅读临时环境变量提示并确认。若已有 `HTTPS_PROXY`，启动器会停止操作。
-3. 在 Skydive 发送一条文字请求，查看 **Skydive** 行的状态。**已确认 OpenAI 连接** 表示至少有一条符合进程与目标域名条件的转发连接。仅有上方累计流量不能说明 Skydive 代理成功。
-4. 点 **停止转发** 可单独断开该端口。详见[状态说明、清理和回退](UPGRADE.zh-CN.md)。
-
 ### 切回普通模式
 
-完全退出通过代理启动的应用，等启动器显示转发已停止，再点 **普通启动** 或用原来的图标打开应用。普通模式沿用电脑现有的网络设置，包括已有的系统代理或 VPN。Skydive 的独立转发需另行停止。
+完全退出通过代理启动的应用，等启动器显示转发已停止，再点 **普通启动** 或用原来的图标打开应用。普通模式沿用电脑现有的网络设置，包括已有的系统代理或 VPN。
 
-### 从 1.0 或 1.1 升级
+### 从旧版本升级
 
-先退出旧应用和旧启动器，再运行新版。请保留本机的 `%LOCALAPPDATA%\CodexProxyRust\settings.json`。新版沿用已保存的代理地址、程序路径和工作目录。未保存过代理地址的用户需要核对默认值。
+先退出旧应用和旧启动器，再运行新版。请参阅[升级指南](UPGRADE.zh-CN.md)并保留本机的 `%LOCALAPPDATA%\CodexProxyRust\settings.json`。新版沿用已保存的代理地址、程序路径和工作目录。未保存过代理地址的用户需要核对默认值。
 
-点击窗口顶部的 **English** 切换到英文，再点 **简体中文** 切回。语言偏好单独保存，切换时不会保存表单中其他尚未确认的修改。按 **保存设置** 或启动桌面版、CLI 时，启动器会尝试保存代理地址和目录。账号和密码仅在启动器本次运行期间使用。系统文件对话框、标准按钮和系统错误信息仍可能使用 Windows 的显示语言。切换语言只影响启动器。
+语言偏好单独保存，切换时不会保存表单中其他尚未确认的修改。按 **保存设置** 或启动应用时，启动器会尝试保存代理地址和目录。账号和密码仅在启动器本次运行期间使用。系统文件对话框、标准按钮和系统错误信息仍可能使用 Windows 的显示语言。切换语言只影响启动器。
 
 ## 代理怎样工作
 

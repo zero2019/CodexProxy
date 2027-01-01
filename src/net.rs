@@ -5,7 +5,7 @@ use std::{
     io::{self, Read, Write},
     net::{IpAddr, Shutdown, SocketAddr, TcpListener, TcpStream, ToSocketAddrs},
     sync::{
-        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex, Weak,
     },
     thread,
@@ -271,6 +271,7 @@ pub struct Stats {
     pub total: AtomicU64,
     pub openai: AtomicU64,
     pub skydive_openai: AtomicU64,
+    pub skydive_pid: AtomicU32,
     pub errors: AtomicU64,
     slots: AtomicUsize,
     stop: AtomicBool,
@@ -294,11 +295,13 @@ pub struct Bridge {
 }
 impl Bridge {
     pub fn open(proxy: Proxy) -> io::Result<Self> {
-        Self::open_with(proxy, |_, _| false)
+        Self::open_with(proxy, |_, _| None)
     }
+    /// Use the same loopback endpoint for all clients of this launch.
+    /// Attribution is advisory. A failed lookup never selects a different upstream.
     pub fn open_with(
         proxy: Proxy,
-        classify: fn(SocketAddr, SocketAddr) -> bool,
+        classify: fn(SocketAddr, SocketAddr) -> Option<u32>,
     ) -> io::Result<Self> {
         proxy.validate().map_err(err)?;
         let listener = TcpListener::bind(("127.0.0.1", 0))?;
@@ -324,8 +327,7 @@ impl Bridge {
                             if thread::Builder::new()
                                 .stack_size(512 * 1024)
                                 .spawn(move || {
-                                    let identified = classify(peer, addr);
-                                    let _ = handle(c, &upstream, &meter, identified);
+                                    let _ = handle(c, &upstream, &meter, || classify(peer, addr));
                                     meter.slots.fetch_sub(1, Relaxed);
                                 })
                                 .is_err()
@@ -383,7 +385,12 @@ fn target(text: &str, default: Option<u16>) -> io::Result<(String, u16)> {
     }
     Ok((host.to_ascii_lowercase(), port))
 }
-fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>, skydive: bool) -> io::Result<()> {
+fn handle(
+    mut client: TcpStream,
+    p: &Proxy,
+    st: &Arc<Stats>,
+    classify: impl FnOnce() -> Option<u32>,
+) -> io::Result<()> {
     let client_guard = st.track(&client)?;
     client.set_nodelay(true)?;
     client.set_read_timeout(Some(Duration::from_secs(12)))?;
@@ -446,6 +453,10 @@ fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>, skydive: bool) -> i
         )?;
         return Ok(());
     };
+    let openai = ["chatgpt.com", "openai.com"]
+        .iter()
+        .any(|s| host == *s || host.ends_with(&format!(".{s}")));
+    let sky = if openai { classify() } else { None };
     let mut remote = match p.connect_retry(&host, port) {
         Ok(x) => x,
         Err(e) => {
@@ -477,12 +488,10 @@ fn handle(mut client: TcpStream, p: &Proxy, st: &Arc<Stats>, skydive: bool) -> i
         .spawn(move || transfer(from_client, to_server, &m.up))?;
     st.active.fetch_add(1, Relaxed);
     st.total.fetch_add(1, Relaxed);
-    if ["chatgpt.com", "openai.com"]
-        .iter()
-        .any(|s| host == *s || host.ends_with(&format!(".{s}")))
-    {
+    if openai {
         st.openai.fetch_add(1, Relaxed);
-        if skydive {
+        if let Some(pid) = sky.filter(|pid| *pid != 0) {
+            st.skydive_pid.store(pid, Relaxed);
             st.skydive_openai.fetch_add(1, Relaxed);
         }
     }

@@ -10,7 +10,7 @@ Install stable Rust for `x86_64-pc-windows-msvc`, Visual Studio C++ Build Tools 
 
 ~~~powershell
 cargo fmt --all -- --check
-cargo test --locked
+cargo test --locked -- --include-ignored
 cargo clippy --locked --all-targets -- -D warnings
 cargo build --release --locked
 ~~~
@@ -28,7 +28,7 @@ rustup target add x86_64-pc-windows-gnu
 rustup component add rustfmt clippy
 export CARGO_TARGET_X86_64_PC_WINDOWS_GNU_LINKER=x86_64-w64-mingw32-gcc
 cargo fmt --all -- --check
-cargo test --locked
+cargo test --locked -- --include-ignored
 cargo clippy --locked --target x86_64-pc-windows-gnu --all-targets -- -D warnings
 cargo test --locked --target x86_64-pc-windows-gnu --no-run
 export RUSTFLAGS="--remap-path-prefix=$HOME=/build/home --remap-path-prefix=$PWD=/build/CodexProxy -C link-arg=-Wl,--no-insert-timestamp"
@@ -43,8 +43,8 @@ Host tests use local mock servers. The cross-target `--no-run` step checks that 
 
 ## Windows checklist · Windows 实机检查
 
-1. Start with a saved 1.0 or 1.1 configuration. Verify the proxy, app and working folder under **All paths**.
-   使用 1.0 或 1.1 的配置启动，核对代理地址，点 **完整路径** 对照程序和工作目录。
+1. Start with a saved 1.0 configuration. Verify the proxy, app and working folder under **All paths**.
+   使用 1.0 的配置启动，核对代理地址，点 **完整路径** 对照程序和工作目录。
 2. Edit a field without saving, switch languages twice, then restart without saving. Check the original saved value and the last language. Repeat during forwarding and check the traffic counters.
    修改一项输入，先不保存，来回切换语言后退出重开。核对原来保存的值和最后一次选择的语言。转发过程中再切换一次，查看连接和流量计数。
 3. Test a folder with spaces and Chinese characters. Check both languages in dialogs, the tray and the running status. Test both desktop and CLI targets where available.
@@ -52,13 +52,24 @@ Host tests use local mock servers. The cross-target `--no-run` step checks that 
 4. Quit the proxied app fully. Check that forwarding stops, then use **Normal launch** and the original shortcut in turn.
    完全退出通过代理启动的应用，确认转发停止，再分别检查 **普通启动** 和原有快捷方式。
 
-5. On a trusted test PC with an eligible Store app, quit Skydive and leave the desktop running. Cancel the Skydive prompt. Check that the user environment is unchanged. Repeat with an existing HTTPS_PROXY and verify a safe refusal.
-   在可信测试电脑上保持桌面版运行，退出 Skydive。取消按钮确认框，核对用户环境未改变。已有 HTTPS_PROXY 时验证启动器会停止操作。
-6. With no conflicting proxy variable, start Skydive and check that the temporary value is gone after activation. Send a text request and compare both relays. Stop Skydive forwarding and confirm that desktop chat continues.
-   在没有冲突变量的测试环境启动 Skydive，检查临时设置是否已清理。发送文字请求，核对两个端口的计数。停止 Skydive 转发，确认桌面聊天仍然正常。
-
 ## Versioning · 版本管理
 
 The `main` branch uses annotated `vMAJOR.MINOR.PATCH` tags. For each release, update `Cargo.toml`, `Cargo.lock`, `assets/app.rc` and `assets/app.manifest` together. Record the changes in `CHANGELOG.md`, prepare bilingual notes in `docs/releases/` and build from the tagged commit. Keep local settings and binaries out of Git. Attach the Windows ZIP and `SHA256SUMS.txt` to the corresponding GitHub release.
 
 在 `main` 分支使用 `v主版本.次版本.修订号` 附注标签。发版时同步更新上述四个版本文件，补充更新记录和双语发布说明，使用对应标签的源码编译。不要提交本机设置和编译产物。将 Windows 压缩包及校验文件上传到对应的 GitHub Release。
+
+## Sidebar testing · 侧栏验证
+
+The timed test waits 13 seconds and uses the same loopback endpoint for simulated desktop clients and two Skydive process IDs. It does not modify the host environment. The Windows session and its cleanup helper require separate native verification.
+
+计时测试在模拟桌面版请求后等待 13 秒，用两个模拟的 Skydive 进程标识重复接入同一端口。测试不会修改宿主环境。Windows 会话和异常清理助手需在实机上单独核对。
+
+1. Follow [these steps](UPGRADE.md) on a trusted Windows PC. Compare the user proxy before startup, while idle, after reopening Skydive and after fully quitting ChatGPT. The following command checks presence only.
+   在可信的 Windows 电脑上按[测试说明](UPGRADE.zh-CN.md)操作。启动前、空闲时、重开 Skydive 后以及完全退出桌面版后，用下列命令核对用户环境变量是否存在。命令不会输出代理值。
+
+   ~~~powershell
+   $null -ne [Environment]::GetEnvironmentVariable('HTTPS_PROXY', 'User')
+   ~~~
+
+2. Verify that the desktop and Skydive share the relay, that an existing user value is preserved and that normal launch and the CLI do not install a user proxy.
+   检查是否共用转发端口、是否保留已有配置，以及普通启动和 CLI 启动是否保持用户环境不变。

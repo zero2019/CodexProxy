@@ -3,7 +3,7 @@ use crate::{
     net::{Bridge, Proxy},
     paths::{self, Plan, Settings},
     platform::{self, from_wide, wide, Running},
-    skydive::{self, Activity},
+    sidebar::{self, windows::Lease},
     view::*,
 };
 use std::{
@@ -45,10 +45,12 @@ enum Job {
 enum Response {
     Probe(Job, Result<u64, String>),
     Ip(Result<String, String>),
-    Sky(Result<skydive::Session, String>),
 }
 struct Session {
     proc: Child,
+    // Drop the owned environment entry before closing the relay.
+    sidebar: Option<Lease>,
+    sidebar_issue: Option<&'static str>,
     bridge: Option<Bridge>,
     console: bool,
     seen: bool,
@@ -58,6 +60,37 @@ struct Session {
     down: u64,
     sample: Instant,
 }
+impl Session {
+    fn release(&mut self) -> Result<(), &'static str> {
+        if let Some(mut lease) = self.sidebar.take() {
+            lease.release()?;
+        }
+        Ok(())
+    }
+    fn check(&mut self) {
+        if let Some(reason) = self.sidebar.as_mut().and_then(|lease| lease.check().err()) {
+            self.sidebar_issue = Some(self.release().err().unwrap_or(reason));
+        }
+    }
+    fn sky_status(&self, run: &Running) -> &'static str {
+        if let Some(reason) = self.sidebar_issue {
+            return reason;
+        }
+        if self.sidebar.is_none() {
+            return "Skydive 自动代理未启用";
+        }
+        let pid = self
+            .bridge
+            .as_ref()
+            .map_or(0, |b| b.stats.skydive_pid.load(Relaxed));
+        match sidebar::status(&run.skydive_pids, run.scan_error, pid) {
+            sidebar::Status::Ready => "Skydive 已就绪，可从左侧栏打开",
+            sidebar::Status::Waiting => "Skydive 已运行，等待确认 OpenAI 连接",
+            sidebar::Status::Verified => "Skydive 已确认 OpenAI 连接",
+            sidebar::Status::Unknown => "Skydive 进程状态未知",
+        }
+    }
+}
 struct App {
     h: HWND,
     auto_path: Option<PathBuf>,
@@ -66,8 +99,6 @@ struct App {
     manual: bool,
     console: bool,
     session: Option<Session>,
-    sky: Option<skydive::Session>,
-    sky_busy: bool,
     pending: Option<bool>,
     started_wait: Option<Instant>,
     job: Option<Job>,
@@ -105,13 +136,6 @@ fn info(badge: &str, color: u32, txt: &str) {
         v.color = color;
         v.retry = false;
         v.message = txt.into()
-    })
-}
-fn sky_info(state: &str, color: u32, detail: Caption) {
-    VIEW.with_borrow_mut(|v| {
-        v.sky_state = state.into();
-        v.sky_color = color;
-        v.sky_detail = detail;
     })
 }
 unsafe fn msg(h: HWND, title: &str, body: &str, flags: u32) -> i32 {
@@ -249,8 +273,6 @@ impl App {
             manual,
             console,
             session: None,
-            sky: None,
-            sky_busy: false,
             pending: None,
             started_wait: None,
             job: None,
@@ -265,16 +287,8 @@ impl App {
         };
         app.path_view();
         app.idle_message();
-        sky_info(
-            "待启动",
-            DIM,
-            "使用上方 SOCKS5 设置，独立统计 Skydive 流量。".into(),
-        );
-        if app.running.skydive_seen {
-            sky_info("已在运行", DIM, skydive::RUNNING.into());
-        }
-        if skydive::windows::recover().is_err() {
-            sky_info("请检查", BAD, skydive::CLEANUP.into());
+        if let Err(reason) = sidebar::windows::recover() {
+            info("请检查", BAD, reason);
         }
         app.controls();
         app
@@ -292,7 +306,11 @@ impl App {
             info(
                 "准备就绪",
                 DIM,
-                "代理启动会先验证 SOCKS5 和 ChatGPT 证书，普通启动沿用原网络设置。",
+                if self.console {
+                    "代理启动会先验证 SOCKS5 和 ChatGPT 证书，普通启动沿用原网络设置。"
+                } else {
+                    "代理启动后，点击 ChatGPT 左侧栏的 Skydive 即可共用 SOCKS5。普通启动沿用原网络设置。"
+                },
             );
         }
     }
@@ -312,36 +330,22 @@ impl App {
             .into();
             v.exit = self.exit.clone();
             if self.session.is_none() && self.pending.is_none() {
-                v.details =
+                v.details = if self.console {
                     "“完整路径”可查看桌面版、命令行核心及工作目录。启动器不会强制关闭现有进程。"
-                        .into()
+                } else {
+                    sidebar::NOTICE
+                }
+                .into()
             }
         });
     }
     unsafe fn controls(&self) {
         let wait = self.pending.is_some();
-        let busy = self.job.is_some() || self.sky_busy;
+        let busy = self.job.is_some();
         let idle = !wait && !busy && self.session.is_none();
         for id in LOCKED {
             enabled(self.h, id, idle)
         }
-        if self.sky.is_some() {
-            for id in [HOST, PORT, USER, PASS] {
-                enabled(self.h, id, false);
-            }
-        }
-        enabled(self.h, SKYDIVE, !busy && !wait);
-        set(
-            self.h,
-            SKYDIVE,
-            if self.sky_busy {
-                "正在启动…"
-            } else if self.sky.is_some() {
-                "停止转发"
-            } else {
-                "Skydive 代理"
-            },
-        );
         enabled(self.h, START, idle || wait);
         let allow = !wait && !busy && self.session.as_ref().is_none_or(|s| s.bridge.is_some());
         enabled(self.h, TEST, allow);
@@ -447,6 +451,29 @@ impl App {
                     .unwrap_or_else(|_| tr("目录无效").into()),
             ),
             (
+                concat!("Codex Proxy  v", env!("CARGO_PKG_VERSION")),
+                self.session.as_ref().map_or_else(
+                    || tr("Skydive 自动代理未启用").into(),
+                    |s| tr(s.sky_status(&self.running)).to_owned(),
+                ),
+            ),
+            (
+                choose("Skydive 会话统计", "Skydive session"),
+                self.session
+                    .as_ref()
+                    .filter(|s| !s.console)
+                    .and_then(|s| s.bridge.as_ref())
+                    .map(|b| {
+                        let count = b.stats.skydive_openai.load(Relaxed);
+                        format!(
+                            "{} {count}   ·   {} → SOCKS5",
+                            choose("已确认连接", "Verified connections"),
+                            b.addr
+                        )
+                    })
+                    .unwrap_or_else(|| "—".into()),
+            ),
+            (
                 choose("本机设置文件", "Local settings"),
                 line(Settings::path().as_deref()),
             ),
@@ -531,10 +558,35 @@ impl App {
         if !plan.console && self.running.scan_error {
             return Err("无法读取本机进程，请稍后重试。".into());
         }
-        if !plan.console && self.running.desktop_seen {
-            if msg(self.h,"桌面程序正在运行","请保存工作后，从系统托盘完全退出 ChatGPT / Codex。\n\n是否等待桌面程序退出后自动启动一次？启动器不会强制关闭任何程序。",MB_YESNO|MB_ICONQUESTION)==IDYES{
-                self.pending=Some(proxy);self.started_wait=None;
-                info("等待退出",DIM,"请从系统托盘完全退出桌面程序，退出后将自动启动一次。");
+        if sidebar::needs_exit(
+            proxy,
+            plan.console,
+            self.running.desktop_seen,
+            !self.running.skydive_pids.is_empty(),
+        ) {
+            let prompt = if proxy {
+                "请保存工作，完全退出 ChatGPT / Codex 和 Skydive。\n\n是否等它们退出后自动启动桌面代理？启动器不会强制关闭任何程序。"
+            } else {
+                "请保存工作后，从系统托盘完全退出 ChatGPT / Codex。\n\n是否等待桌面程序退出后自动启动一次？启动器不会强制关闭任何程序。"
+            };
+            if msg(
+                self.h,
+                "桌面程序正在运行",
+                prompt,
+                MB_YESNO | MB_ICONQUESTION,
+            ) == IDYES
+            {
+                self.pending = Some(proxy);
+                self.started_wait = None;
+                info(
+                    "等待退出",
+                    DIM,
+                    if proxy {
+                        "请完全退出 ChatGPT / Codex 和 Skydive，随后将自动启动桌面代理。"
+                    } else {
+                        "请从系统托盘完全退出桌面程序，退出后将自动启动一次。"
+                    },
+                );
                 self.controls();
             }
             return Ok(());
@@ -551,20 +603,82 @@ impl App {
         if !plan.console && (r.desktop_seen || r.scan_error) {
             return Err("桌面程序仍在运行或无法检测状态，请完全退出后重试。".into());
         }
+        let auto = sidebar::eligible(proxy, plan.console);
+        if auto && !r.skydive_pids.is_empty() {
+            return Err("请完全退出已打开的 Skydive，再点代理启动。".into());
+        }
+        let mut sidebar = None;
+        let mut sidebar_issue = None;
         let bridge = if proxy {
-            Some(Bridge::open(self.proxy()?).map_err(|e| format!("本机转发启动失败 · {e}"))?)
+            let p = self.proxy()?;
+            let relay = if auto {
+                Bridge::open_with(p, platform::skydive_client)
+            } else {
+                Bridge::open(p)
+            }
+            .map_err(|e| format!("本机转发启动失败 · {e}"))?;
+            if auto {
+                match Lease::start(relay.addr.port()) {
+                    Ok(lease) => sidebar = Some(lease),
+                    Err(reason @ (sidebar::IN_USE | sidebar::GUARD | sidebar::REGISTRY)) => {
+                        let prompt = format!(
+                            "{}\n\n{}",
+                            tr(reason),
+                            choose(
+                                "仍要仅为桌面版启动代理吗？",
+                                "Continue with desktop proxy only?"
+                            )
+                        );
+                        if msg(
+                            self.h,
+                            TITLE,
+                            &prompt,
+                            MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+                        ) != IDYES
+                        {
+                            return Err(reason.into());
+                        }
+                        sidebar_issue = Some(reason);
+                    }
+                    Err(reason) => return Err(reason.into()),
+                }
+            }
+            Some(relay)
         } else {
             None
         };
-        let proc = plan
-            .command(bridge.as_ref().map(|b| b.addr))
-            .spawn()
-            .map_err(|e| format!("启动失败 · {e}。请检查程序路径或改用自动识别。"))?;
+        // The cleanup helper can take time to start, or the conflict
+        // dialog may have been open. Never silently reuse an old instance.
+        if auto {
+            let latest = platform::running();
+            if latest.scan_error || latest.desktop_seen || !latest.skydive_pids.is_empty() {
+                if let Some(lease) = sidebar.as_mut() {
+                    lease.release()?;
+                }
+                return Err(if !latest.skydive_pids.is_empty() {
+                    "请完全退出已打开的 Skydive，再点代理启动。"
+                } else {
+                    "桌面程序仍在运行或无法检测状态，请完全退出后重试。"
+                }
+                .into());
+            }
+        }
+        let proc = match plan.command(bridge.as_ref().map(|b| b.addr)).spawn() {
+            Ok(proc) => proc,
+            Err(e) => {
+                if let Some(lease) = sidebar.as_mut() {
+                    lease.release()?;
+                }
+                return Err(format!("启动失败 · {e}。请检查程序路径或改用自动识别。"));
+            }
+        };
         self.console = plan.console;
         self.saved = self.save().is_ok();
         let now = Instant::now();
         self.session = Some(Session {
             proc,
+            sidebar,
+            sidebar_issue,
             bridge,
             console: plan.console,
             seen: false,
@@ -583,100 +697,6 @@ impl App {
         self.controls();
         Ok(())
     }
-    unsafe fn sky_action(&mut self) {
-        if self.sky_busy || self.pending.is_some() || self.job.is_some() {
-            return;
-        }
-        if self.sky.is_some() {
-            if msg(
-                self.h,
-                "Skydive 代理",
-                "停止此端口的转发？Skydive 会保持打开，重新代理前请退出它。",
-                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-            ) == IDYES
-            {
-                self.sky = None;
-                sky_info("已停止", DIM, skydive::RUNNING.into());
-                self.controls();
-            }
-            return;
-        }
-        let proxy = match self.proxy() {
-            Ok(proxy) => proxy,
-            Err(e) => {
-                sky_info("请检查", BAD, e.as_str().into());
-                return;
-            }
-        };
-        if self.running.skydive_seen {
-            sky_info("已在运行", DIM, skydive::RUNNING.into());
-            return;
-        }
-        if msg(
-            self.h,
-            "Skydive 代理",
-            skydive::NOTICE,
-            MB_YESNO | MB_DEFBUTTON2 | MB_ICONINFORMATION,
-        ) != IDYES
-        {
-            return;
-        }
-        let tx = self.tx.clone();
-        self.sky_busy = true;
-        self.controls();
-        sky_info("启动中", DIM, "正在检测代理并启动 Skydive…".into());
-        if thread::Builder::new()
-            .name("skydive".into())
-            .spawn(move || {
-                let _ = tx.send(Response::Sky(skydive::windows::start(proxy)));
-            })
-            .is_err()
-        {
-            self.sky_busy = false;
-            self.controls();
-            sky_info("启动未完成", BAD, skydive::FAILED.into());
-        }
-    }
-
-    unsafe fn sky_monitor(&mut self) {
-        let Some(s) = self.sky.as_mut() else { return };
-        if s.ended(self.running.skydive_seen, self.running.scan_error) {
-            self.sky = None;
-            self.controls();
-            sky_info("已退出", DIM, "Skydive 已退出，独立转发已停止。".into());
-            return;
-        }
-        let (activity, total) = s.counters();
-        let port = s.bridge.addr.port();
-        let amount = bytes(total);
-        match activity {
-            Activity::Waiting => sky_info(
-                "等待流量",
-                DIM,
-                Caption::pair(
-                    format!("本机端口 {port}  ·  请在 Skydive 中发送一条文字消息。"),
-                    format!("Port {port}  ·  Send a text request in Skydive."),
-                ),
-            ),
-            Activity::Other => sky_info(
-                "来源待确认",
-                DIM,
-                Caption::pair(
-                    format!("端口 {port}  ·  {amount}  ·  尚未确认 Skydive 与 OpenAI 的连接。"),
-                    format!("Port {port}  ·  {amount}  ·  No verified Skydive connection to OpenAI yet."),
-                ),
-            ),
-            Activity::Confirmed(n) => sky_info(
-                "已确认 OpenAI 连接",
-                GOOD,
-                Caption::pair(
-                    format!("端口 {port}  ·  Skydive 连接 {n} 条  ·  端口累计 {amount}"),
-                    format!("Port {port}  ·  Skydive connections {n}  ·  Port total {amount}"),
-                ),
-            ),
-        }
-    }
-
     unsafe fn action(&mut self, id: i32) -> Result<(), String> {
         match id {
             LANG => {
@@ -697,7 +717,6 @@ impl App {
                     );
                 }
             }
-            SKYDIVE => self.sky_action(),
             TRAY => hide(self.h),
             DETAIL => self.detail(),
             AUTO => {
@@ -745,21 +764,8 @@ impl App {
         Ok(())
     }
     unsafe fn response(&mut self, r: Response) -> Result<(), String> {
-        if !matches!(&r, Response::Sky(_)) {
-            self.job = None;
-        }
+        self.job = None;
         match r {
-            Response::Sky(result) => {
-                self.sky_busy = false;
-                match result {
-                    Ok(s) => self.sky = Some(s),
-                    Err(e) => {
-                        sky_info("启动未完成", BAD, e.as_str().into());
-                        let detail = i18n::diagnostic(&e);
-                        msg(self.h, "Skydive 代理", &detail, MB_ICONWARNING | MB_OK);
-                    }
-                }
-            }
             Response::Ip(res) => {
                 self.exit = res.unwrap_or_else(|e| format!("查询失败 · {e}"));
             }
@@ -822,9 +828,13 @@ impl App {
         };
         if ended {
             let seen = s.seen;
+            let cleanup = s.release();
             self.session = None;
             self.controls();
-            if seen {
+            if let Err(reason) = cleanup {
+                info("请检查", BAD, reason);
+                msg(self.h, TITLE, reason, MB_ICONWARNING | MB_OK);
+            } else if seen {
                 info(
                     "已退出",
                     DIM,
@@ -844,6 +854,7 @@ impl App {
             });
             return;
         }
+        s.check();
         let elapsed = (now - s.sample).as_secs_f64().max(0.05);
         s.sample = now;
         let en_suffix = if self.saved {
@@ -889,6 +900,20 @@ impl App {
         if !self.ok {
             info("自动重试", BAD, &self.last_probe);
             VIEW.with_borrow_mut(|v| v.retry = true);
+        } else if let Some(reason) = s.sidebar_issue {
+            info("请检查", BAD, reason);
+        } else if !s.console {
+            let label = tr(s.sky_status(&self.running));
+            let summary = choose("OpenAI 连接", "OpenAI connections");
+            let message = format!("{summary} {openai}   ·   {label}");
+            let (badge, color) = if openai > 0 {
+                ("代理运行中", GOOD)
+            } else if s.spawned.elapsed().as_secs() > 20 {
+                ("等待流量", DIM)
+            } else {
+                ("代理已就绪", GOOD)
+            };
+            info(badge, color, &message);
         } else if openai > 0 {
             info("代理运行中", GOOD, "");
             VIEW.with_borrow_mut(|v| v.message=Caption::pair(
@@ -907,7 +932,7 @@ impl App {
                 "已通过代理检测，正在等待应用连接 OpenAI…",
             )
         }
-        if now >= self.next_probe && self.job.is_none() && !self.sky_busy {
+        if now >= self.next_probe && self.job.is_none() {
             if let Err(e) = self.job(Job::Poll) {
                 self.last_probe = e;
                 self.ok = false;
@@ -916,25 +941,15 @@ impl App {
         }
     }
     unsafe fn tick(&mut self) {
-        let was_running = self.running.skydive_seen;
         self.running = platform::running();
-        if !self.sky_busy
-            && self.sky.is_none()
-            && !self.running.scan_error
-            && was_running != self.running.skydive_seen
-        {
-            if self.running.skydive_seen {
-                sky_info("已在运行", DIM, skydive::RUNNING.into());
-            } else {
-                sky_info(
-                    "待启动",
-                    DIM,
-                    "使用上方 SOCKS5 设置，独立统计 Skydive 流量。".into(),
-                );
-            }
-        }
         if let Some(proxy) = self.pending {
-            if self.running.desktop_seen || self.running.scan_error {
+            if sidebar::needs_exit(
+                proxy,
+                false,
+                self.running.desktop_seen,
+                !self.running.skydive_pids.is_empty(),
+            ) || self.running.scan_error
+            {
                 self.started_wait = None;
             } else if self.started_wait.get_or_insert_with(Instant::now).elapsed()
                 >= Duration::from_secs(3)
@@ -955,7 +970,6 @@ impl App {
         }
         self.path_view();
         self.monitor();
-        self.sky_monitor();
         VIEW.with_borrow_mut(|v| {
             v.metrics[0] = self.latency.clone();
             v.exit = self.exit.clone()
@@ -983,17 +997,15 @@ impl App {
             "已修改本机设置。可先测试代理，再保存或启动。",
         );
     }
-    unsafe fn quit(&self) -> bool {
-        if self.sky_busy {
-            msg(
-                self.h,
-                "Skydive 代理",
-                "正在启动 Skydive。请等待代理检测和环境清理结束后再退出。",
-                MB_OK | MB_ICONINFORMATION,
-            );
-            return false;
+    unsafe fn release(&mut self) {
+        if let Some(session) = self.session.as_mut() {
+            if let Err(reason) = session.release() {
+                msg(self.h, TITLE, reason, MB_ICONWARNING | MB_OK);
+            }
         }
-        if self.sky.is_some() || self.session.as_ref().is_some_and(|s| s.bridge.is_some()) {
+    }
+    unsafe fn quit(&mut self) -> bool {
+        if self.session.as_ref().is_some_and(|s| s.bridge.is_some()) {
             let ans = msg(
                 self.h,
                 "退出 Codex Proxy",
@@ -1005,6 +1017,7 @@ impl App {
                 return false;
             }
         }
+        self.release();
         true
     }
 }
@@ -1037,7 +1050,7 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         WM_COMMAND => {
             let id = (w & 0xffff) as i32;
             let code = (w >> 16) as u32;
-            if code == BN_CLICKED && (TRAY..=SKYDIVE).contains(&id) {
+            if code == BN_CLICKED && (TRAY..=LANG).contains(&id) {
                 with_app(|app| {
                     if let Err(e) = app.action(id) {
                         info("请检查", BAD, &e);
@@ -1066,6 +1079,14 @@ unsafe extern "system" fn window(h: HWND, m: u32, w: usize, l: isize) -> isize {
         }
         TRAY_MSG => {
             tray_click(h, l as u32);
+            return 0;
+        }
+        WM_ENDSESSION if w != 0 => {
+            with_app(|app| {
+                if let Some(s) = app.session.as_mut() {
+                    let _ = s.release();
+                }
+            });
             return 0;
         }
         WM_CLOSE => {
@@ -1176,7 +1197,7 @@ pub fn run() {
             }
             if event.message == WM_KEYDOWN && event.wParam == VK_RETURN as usize {
                 let id = GetDlgCtrlID(GetFocus());
-                if (TRAY..=SKYDIVE).contains(&id) {
+                if (TRAY..=LANG).contains(&id) {
                     SendMessageW(GetFocus(), BM_CLICK, 0, 0);
                     continue;
                 }
